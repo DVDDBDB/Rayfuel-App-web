@@ -4178,36 +4178,85 @@ async def on_stop():
 # ---------- Mobile APK download ----------
 from fastapi.responses import FileResponse as _FileResponse
 
-APK_PATH = "/app/dist/RayFuel-debug.apk"
+APK_DEBUG_PATH   = "/app/dist/RayFuel-debug.apk"
+APK_RELEASE_PATH = "/app/dist/RayFuel-release.apk"
+AAB_RELEASE_PATH = "/app/dist/RayFuel-release.aab"
+
+
+def _artifact_meta(path: str) -> dict | None:
+    if not os.path.exists(path):
+        return None
+    st = os.stat(path)
+    return {
+        "filename": os.path.basename(path),
+        "size_bytes": st.st_size,
+        "size_mb": round(st.st_size / (1024 * 1024), 2),
+    }
 
 
 @api.get("/mobile/apk-info")
 async def apk_info():
-    """Returns metadata about the latest built Android APK."""
-    if not os.path.exists(APK_PATH):
+    """Returns metadata for the available RayFuel mobile artifacts."""
+    release = _artifact_meta(APK_RELEASE_PATH)
+    debug   = _artifact_meta(APK_DEBUG_PATH)
+    aab     = _artifact_meta(AAB_RELEASE_PATH)
+
+    # For the in-app "Download APK" button we prefer the signed release build
+    # if it exists, falling back to the debug build.
+    if release:
+        primary = {**release, "download_url": "/api/mobile/apk", "channel": "release"}
+    elif debug:
+        primary = {**debug, "download_url": "/api/mobile/apk", "channel": "debug"}
+    else:
         return {"available": False}
-    st = os.stat(APK_PATH)
+
     return {
         "available": True,
-        "filename": "RayFuel-debug.apk",
-        "size_bytes": st.st_size,
-        "size_mb": round(st.st_size / (1024 * 1024), 2),
-        "download_url": "/api/mobile/apk",
         "package": "com.rayfuel.app",
         "version": "1.0",
+        **primary,
+        "artifacts": {
+            "release_apk": ({**release, "download_url": "/api/mobile/apk?channel=release"} if release else None),
+            "release_aab": ({**aab,     "download_url": "/api/mobile/aab"}                  if aab     else None),
+            "debug_apk":   ({**debug,   "download_url": "/api/mobile/apk?channel=debug"}   if debug   else None),
+        },
     }
 
 
 @api.get("/mobile/apk")
-async def apk_download():
-    """Serves the RayFuel debug APK for direct install on Android devices."""
-    if not os.path.exists(APK_PATH):
-        raise HTTPException(status_code=404, detail="APK not built yet")
+async def apk_download(channel: str = "release"):
+    """Serves a RayFuel APK for direct install on Android devices.
+
+    channel=release (default) → signed release APK (Play-Store-ready)
+    channel=debug             → debug APK (sideload only)
+    """
+    path = APK_RELEASE_PATH if channel == "release" else APK_DEBUG_PATH
+    # Auto-fallback to the debug APK if the requested one is not built yet.
+    if not os.path.exists(path):
+        fallback = APK_DEBUG_PATH if channel == "release" else APK_RELEASE_PATH
+        if os.path.exists(fallback):
+            path = fallback
+        else:
+            raise HTTPException(status_code=404, detail="APK not built yet")
+    filename = os.path.basename(path)
     return _FileResponse(
-        APK_PATH,
+        path,
         media_type="application/vnd.android.package-archive",
-        filename="RayFuel-debug.apk",
-        headers={"Content-Disposition": 'attachment; filename="RayFuel-debug.apk"'},
+        filename=filename,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@api.get("/mobile/aab")
+async def aab_download():
+    """Serves the signed Android App Bundle for Google Play Console upload."""
+    if not os.path.exists(AAB_RELEASE_PATH):
+        raise HTTPException(status_code=404, detail="AAB not built yet")
+    return _FileResponse(
+        AAB_RELEASE_PATH,
+        media_type="application/octet-stream",
+        filename="RayFuel-release.aab",
+        headers={"Content-Disposition": 'attachment; filename="RayFuel-release.aab"'},
     )
 
 

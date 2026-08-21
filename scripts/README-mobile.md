@@ -1,84 +1,90 @@
 # RayFuel — Mobile (Android + iOS) build notes
 
 The web app is wrapped as a native mobile app via [Capacitor](https://capacitorjs.com/).
-Same React code, same design, same theme — Capacitor just gives it a WebView shell
-and an APK/IPA. All data still comes from the existing FastAPI backend at
-`REACT_APP_BACKEND_URL`.
+Same React code, same design, same theme, same features. All data still comes
+from the existing FastAPI backend at `REACT_APP_BACKEND_URL`.
+
+## Artifacts (built by `/app/scripts/build-apk.sh`)
+
+| File                              | Purpose                                                                 |
+| ---                               | ---                                                                     |
+| `/app/dist/RayFuel-release.apk`   | Signed release APK — Play-Store-quality, direct-install                 |
+| `/app/dist/RayFuel-release.aab`   | Signed Android App Bundle — upload to Google Play Console               |
+| `/app/dist/RayFuel-debug.apk`     | Debug APK (larger, has dev symbols) — quick sideload for testing        |
 
 ## Where things live
 
-| What                                    | Path                                        |
-| ---                                     | ---                                         |
-| Capacitor config                        | `/app/frontend/capacitor.config.json`       |
-| Android Studio project                  | `/app/frontend/android/`                    |
-| iOS Xcode project                       | `/app/frontend/ios/`                        |
-| Built debug APK                         | `/app/dist/RayFuel-debug.apk`               |
-| Rebuild script                          | `/app/scripts/build-apk.sh`                 |
-| Public download endpoint (backend)      | `GET /api/mobile/apk`                       |
-| Metadata endpoint                       | `GET /api/mobile/apk-info`                  |
-| Web UI panel (Settings → Profile tab)   | `/app/frontend/src/components/MobileAppPanel.jsx` |
+| What                                 | Path                                             |
+| ---                                  | ---                                              |
+| Capacitor config                     | `/app/frontend/capacitor.config.json`            |
+| Android Studio project               | `/app/frontend/android/`                         |
+| iOS Xcode project                    | `/app/frontend/ios/`                             |
+| Release keystore (**back up!**)      | `/app/dist/keystore/rayfuel-release.jks`         |
+| Keystore credentials (**back up!**)  | `/app/dist/keystore/CREDENTIALS.txt`             |
+| Signing config used by Gradle        | `/app/frontend/android/keystore.properties` *(git-ignored)* |
+| Rebuild script                       | `/app/scripts/build-apk.sh`                      |
+| Public download endpoints (backend)  | `GET /api/mobile/apk-info`, `GET /api/mobile/apk[?channel=release\|debug]`, `GET /api/mobile/aab` |
+| Web UI panel (Settings → Profile)    | `/app/frontend/src/components/MobileAppPanel.jsx` |
 
-## Rebuild the APK (from scratch React build)
+## Rebuild
 
 ```bash
-bash /app/scripts/build-apk.sh
+bash /app/scripts/build-apk.sh              # debug + release APK + release AAB
+bash /app/scripts/build-apk.sh debug        # debug only
+bash /app/scripts/build-apk.sh release      # signed release APK + AAB only
 ```
 
-That writes a fresh `RayFuel-debug.apk` to `/app/dist/` and it is instantly
-downloadable via `${REACT_APP_BACKEND_URL}/api/mobile/apk`.
+## Publishing to Google Play (first time)
 
-## Installing the APK
+1. Create the app in the Google Play Console.
+2. Under **Setup → App integrity → App signing**, choose "Let Google manage
+   my signing key" (recommended) and upload your `RayFuel-release.aab`.
+   * The **upload certificate** SHA-256 will be
+     `E0:49:59:A3:2A:E7:C5:BD:F6:96:01:C1:17:E1:BC:3F:FB:6D:09:A6:D8:40:5F:A3:7F:F0:4C:77:64:30:5B:21`
+   * DN: `CN=RayFuel, OU=Mobile Apps, O=Raybotix Digital, L=Ahmedabad, ST=Gujarat, C=IN`
+   * Valid until `2054-01-06`
+3. Complete the release checklist (privacy policy URL, content rating, target
+   audience, screenshots).
+4. Push subsequent updates by bumping `versionCode` / `versionName` in
+   `/app/frontend/android/app/build.gradle`, rebuilding, and uploading the
+   new AAB.
 
-Open the download URL on any Android phone. When Android asks, allow
-"Install from unknown sources" for the browser, then open the downloaded file.
+## Keystore backup (DO THIS NOW)
+
+The keystore + credentials in `/app/dist/keystore/` are the ONLY thing that
+lets you publish updates to the same Play Store listing. Copy them to a
+password manager / encrypted vault / offline drive **right now**.
+
+* Keystore: `/app/dist/keystore/rayfuel-release.jks`
+* Credentials: `/app/dist/keystore/CREDENTIALS.txt`
+
+`/app/frontend/android/keystore.properties` and `/app/dist/keystore/` are
+both listed in `.gitignore`, so they will not be pushed to any Git remote.
+
+## Installing an APK directly on a phone
+
+Open `${REACT_APP_BACKEND_URL}/api/mobile/apk` in your Android Chrome. When
+Android prompts, allow "Install unknown apps" for Chrome, then open the file.
 
 ## Toolchain (already installed in this pod)
 
 * JDK 21 (Temurin) — `/usr/lib/jvm/temurin-21-jdk-arm64`
-* Android SDK — `/root/android-sdk`  (cmdline-tools, platform-tools, platforms;android-34, build-tools;34.0.0)
+* Android SDK — `/root/android-sdk`  (cmdline-tools, platform-tools,
+  platforms;android-34, build-tools;34.0.0)
 * qemu-user-static — the pod is ARM64 but Google only publishes x86_64
-  build-tools binaries. `qemu-x86_64-static` executes them transparently.
+  build-tools binaries; `qemu-x86_64-static` executes them transparently.
 * aapt2 shim — `/root/android-shims/aapt2` wraps the SDK's aapt2 in qemu.
   Passed to Gradle via `-Pandroid.aapt2FromMavenOverride`.
 
-If a fresh pod loses these (Android SDK / qemu / shims), re-run these once:
-
-```bash
-# JDK 21
-apt-get update && apt-get install -y wget apt-transport-https gnupg qemu-user-static imagemagick
-mkdir -p /etc/apt/keyrings
-wget -qO- https://packages.adoptium.net/artifactory/api/gpg/key/public \
-  > /etc/apt/keyrings/adoptium.asc
-echo "deb [signed-by=/etc/apt/keyrings/adoptium.asc] https://packages.adoptium.net/artifactory/deb $(awk -F= '/^VERSION_CODENAME/{print$2}' /etc/os-release) main" \
-  > /etc/apt/sources.list.d/adoptium.list
-apt-get update && apt-get install -y temurin-21-jdk
-
-# Android SDK
-mkdir -p /root/android-sdk/cmdline-tools
-cd /tmp && wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
-unzip -q commandlinetools-linux-11076708_latest.zip -d /root/android-sdk/cmdline-tools
-mv /root/android-sdk/cmdline-tools/cmdline-tools /root/android-sdk/cmdline-tools/latest
-export ANDROID_HOME=/root/android-sdk
-yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses
-$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager \
-  "platform-tools" "platforms;android-34" "build-tools;34.0.0"
-
-# aapt2 shim
-mkdir -p /root/android-shims
-mv /root/android-sdk/build-tools/34.0.0/aapt2 /root/android-sdk/build-tools/34.0.0/aapt2.x86_64
-cat > /root/android-shims/aapt2 <<'EOF'
-#!/bin/sh
-exec /usr/bin/qemu-x86_64-static /root/android-sdk/build-tools/34.0.0/aapt2.x86_64 "$@"
-EOF
-chmod +x /root/android-shims/aapt2
-# (repeat for aapt, aidl, zipalign — see /app/scripts/build-apk.sh header)
-```
+If a fresh pod ever loses these (Android SDK / qemu / shims), re-run the
+setup commands from the previous version of this doc — the release keystore
+itself lives in `/app/dist/` and survives.
 
 ## iOS
 
 The Xcode project is scaffolded at `/app/frontend/ios/`. Building an `.ipa`
-requires macOS + Xcode + an Apple Developer account, so the actual archive step
-must happen on a Mac. You can `git pull` this repo on a Mac and run:
+requires macOS + Xcode + an Apple Developer account, so the actual archive
+step must happen on a Mac.
 
 ```bash
 cd frontend
@@ -88,15 +94,3 @@ npx cap open ios     # opens Xcode
 ```
 
 Then Product → Archive in Xcode.
-
-## Signed release APK (Play Store)
-
-The current APK is a **debug build** (signed with Android's default debug
-keystore — sideload-only, cannot be uploaded to the Play Store). To ship a
-release APK / AAB:
-
-1. Generate a keystore (`keytool -genkey -v -keystore rayfuel.keystore -alias rayfuel -keyalg RSA -keysize 2048 -validity 10000`)
-2. Add `signingConfigs { release { … } }` to `android/app/build.gradle`
-3. Run `./gradlew assembleRelease` (or `bundleRelease` for AAB)
-
-Ping when you're ready to publish and I'll wire the release signing.

@@ -9,3 +9,7 @@ app/release/
 captures/
 .externalNativeBuild/
 .cxx/
+# Signing secrets — MUST NEVER be committed
+keystore.properties
+*.jks
+*.keystore

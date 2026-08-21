@@ -63,7 +63,16 @@ See `/app/memory/test_credentials.md`.
 - ✅ **Default Account** created and all legacy data assigned to it. The seeded admin becomes the Default Account's `account_owner`.
 - ✅ JWT payload now carries `account_id` alongside `sub`, `email`, `role`. Login/signup both mint tenant-scoped tokens.
 
-## Iteration 21 (26 Feb 2026) — Android APK + iOS project (Capacitor wrap)
+## Iteration 22 (26 Feb 2026) — Signed release APK + AAB
+- ✅ **Release keystore** generated once at `/app/dist/keystore/rayfuel-release.jks` — 2048-bit RSA, SHA384withRSA, validity 10,000 days (until 2054-01-06), DN `CN=RayFuel, OU=Mobile Apps, O=Raybotix Digital, L=Ahmedabad, ST=Gujarat, C=IN`, SHA-256 `E0:49:59:A3:2A:E7:C5:BD:F6:96:01:C1:17:E1:BC:3F:FB:6D:09:A6:D8:40:5F:A3:7F:F0:4C:77:64:30:5B:21`. Credentials stored at `/app/dist/keystore/CREDENTIALS.txt` (chmod 600).
+- ✅ **Gradle signing wired** — `android/app/build.gradle` reads `signingConfigs.release` from the git-ignored `android/keystore.properties`; falls back to the debug config when the file isn't present so `assembleDebug` still works anywhere.
+- ✅ **Signed artifacts** at `/app/dist/`: `RayFuel-release.apk` (4.4 MB, Play-Store-ready sideload), `RayFuel-release.aab` (4.2 MB, upload to Play Console), `RayFuel-debug.apk` (6.9 MB, dev sideload). Signature verified with `apksigner verify --print-certs`.
+- ✅ **Backend endpoints** updated: `GET /api/mobile/apk-info` (metadata for all channels), `GET /api/mobile/apk?channel=release|debug` (defaults to release), `GET /api/mobile/aab` (Play Store bundle).
+- ✅ **Settings → Profile** panel exposes a "Download APK" and a "Download AAB" button; shows the channel + signed indicator; hides itself inside the native Capacitor app.
+- ✅ **build script** `/app/scripts/build-apk.sh {debug|release|all}` produces every artifact with one command; documented in `/app/scripts/README-mobile.md` including Play Console publishing instructions.
+- ⚠️ **User must back up** `/app/dist/keystore/rayfuel-release.jks` and `CREDENTIALS.txt` — losing them means updates cannot be published to the same Play Store listing. Both keystore paths are git-ignored.
+
+
 - ✅ **Capacitor 7 shell** wrapping the existing React web build — same UI, same theme, same features, no code rewrite. Config at `/app/frontend/capacitor.config.json` (`appId: com.rayfuel.app`, `appName: RayFuel`, `webDir: build`, `androidScheme: https`).
 - ✅ **Android platform** at `/app/frontend/android/` — targetSdk 35, minSdk 23, adaptive launcher icons generated from `public/icon-maskable-512.png`, colors themed to RayFuel command orange `#FF5A1F`, permissions: INTERNET, ACCESS_NETWORK_STATE, CAMERA, READ_MEDIA_IMAGES.
 - ✅ **Working debug APK** at `/app/dist/RayFuel-debug.apk` (~6.9 MB) — bundles the web assets so it works offline for the shell and hits the deployed backend for data.

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Download, Smartphone, Loader2 } from "lucide-react";
+import { Download, Smartphone, Loader2, Package } from "lucide-react";
 import { api } from "@/lib/api";
 
 export default function MobileAppPanel() {
@@ -27,12 +27,13 @@ export default function MobileAppPanel() {
     );
   }
 
-  if (!info?.available) {
-    return null;
-  }
+  if (!info?.available) return null;
 
   const backend = process.env.REACT_APP_BACKEND_URL || "";
   const href = `${backend}${info.download_url}`;
+  const aab = info.artifacts?.release_aab;
+  const aabHref = aab ? `${backend}${aab.download_url}` : null;
+  const isRelease = info.channel === "release";
 
   return (
     <div
@@ -45,26 +46,52 @@ export default function MobileAppPanel() {
         </div>
         <div className="flex-1">
           <p className="ft-overline mb-1">ANDROID APP</p>
-          <h3 className="font-display text-2xl font-bold tracking-tight">Install RayFuel on Android</h3>
+          <h3 className="font-display text-2xl font-bold tracking-tight">
+            Install RayFuel on Android
+          </h3>
           <p className="mt-2 text-sm text-[#A3A3A3]">
-            Install the RayFuel app directly on any Android device. Same design, same features — just faster.
-            Open this link on your phone to download and install.
+            Install the RayFuel app directly on any Android device. Same design, same features — just faster. Open this page on your phone to download and install.
           </p>
-          <div className="mt-4 flex flex-wrap gap-3 items-center text-xs text-[#737373]">
+          <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#737373]">
             <span>Package: <code className="text-white">{info.package}</code></span>
             <span>Version: <code className="text-white">{info.version}</code></span>
             <span>Size: <code className="text-white">{info.size_mb} MB</code></span>
+            <span>
+              Channel:{" "}
+              <code className={isRelease ? "text-emerald-400" : "text-yellow-400"}>
+                {info.channel}
+              </code>
+              {isRelease ? " (signed)" : " (sideload)"}
+            </span>
           </div>
-          <a
-            data-testid="download-apk-btn"
-            href={href}
-            download
-            className="mt-5 inline-flex items-center gap-2 px-4 py-2.5 bg-[#FF5A1F] hover:bg-[#E64A0F] text-white text-sm font-semibold rounded-lg transition-colors"
-          >
-            <Download size={16} /> Download APK
-          </a>
+
+          <div className="mt-5 flex flex-wrap gap-3">
+            <a
+              data-testid="download-apk-btn"
+              href={href}
+              download
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#FF5A1F] hover:bg-[#E64A0F] text-white text-sm font-semibold rounded-lg transition-colors"
+            >
+              <Download size={16} /> Download APK
+            </a>
+            {aabHref && (
+              <a
+                data-testid="download-aab-btn"
+                href={aabHref}
+                download
+                className="inline-flex items-center gap-2 px-4 py-2.5 border border-[#FF5A1F]/40 hover:border-[#FF5A1F] text-[#FF5A1F] text-sm font-semibold rounded-lg transition-colors"
+                title="Upload this file to Google Play Console"
+              >
+                <Package size={16} /> Download AAB
+                <span className="text-[10px] font-mono text-[#737373]">
+                  {aab.size_mb} MB
+                </span>
+              </a>
+            )}
+          </div>
+
           <p className="mt-3 text-xs text-[#737373]">
-            On your phone: enable “Install from unknown sources” for your browser when Android prompts, then open the downloaded file.
+            On your phone: enable “Install from unknown sources” for your browser when Android prompts, then open the downloaded file. The AAB is for uploading to the Google Play Console.
           </p>
         </div>
       </div>
