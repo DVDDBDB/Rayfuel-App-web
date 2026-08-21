@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- RayFuel launcher mark. 1024x1024, maskable safe-zone = center 68% (348..676) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="RayFuel">
+  <!-- Full background -->
+  <rect width="1024" height="1024" fill="#0B0B0B"/>
+
+  <!-- Command Orange plate slightly inset so it looks like a coin/badge -->
+  <rect x="64" y="64" width="896" height="896" rx="200" ry="200" fill="#FF5A1F"/>
+
+  <!-- Subtle inner bevel -->
+  <rect x="64" y="64" width="896" height="896" rx="200" ry="200"
+        fill="none" stroke="#0B0B0B" stroke-opacity="0.16" stroke-width="6"/>
+
+  <!-- Bold R letterform (Cabinet Grotesk-inspired custom path).
+       Ink Black on Command Orange. Positioned in the safe zone. -->
+  <g fill="#0B0B0B">
+    <!-- Vertical stem -->
+    <rect x="286" y="264" width="150" height="496" rx="12"/>
+    <!-- Top bowl (outer) + counter (inner cut-out) -->
+    <path d="
+      M 286 264
+      H 592
+      C 720 264 800 336 800 432
+      C 800 528 720 600 592 600
+      H 436
+      V 480
+      H 578
+      C 622 480 646 462 646 432
+      C 646 402 622 384 578 384
+      H 286
+      Z
+    "/>
+    <!-- Leg (diagonal) -->
+    <path d="
+      M 470 552
+      L 800 760
+      L 720 760
+      L 380 552
+      Z
+    "/>
+  </g>
+
+  <!-- Signature diagonal 'ray' cut across the mark -->
+  <g>
+    <path d="M 780 200 L 900 320 L 340 880 L 220 760 Z"
+          fill="#FF5A1F" fill-opacity="0"/>
+    <!-- Two thin orange rays with high contrast against the black R -->
+    <path d="M 236 796 L 800 232"
+          stroke="#FFB08A" stroke-width="18" stroke-linecap="round" opacity="0.85"/>
+    <path d="M 208 826 L 764 270"
+          stroke="#FFD9C2" stroke-width="6"  stroke-linecap="round" opacity="0.7"/>
+  </g>
+</svg>

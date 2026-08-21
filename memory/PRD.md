@@ -63,7 +63,16 @@ See `/app/memory/test_credentials.md`.
 - ✅ **Default Account** created and all legacy data assigned to it. The seeded admin becomes the Default Account's `account_owner`.
 - ✅ JWT payload now carries `account_id` alongside `sub`, `email`, `role`. Login/signup both mint tenant-scoped tokens.
 
-## Iteration 22 (26 Feb 2026) — Signed release APK + AAB
+## Iteration 23 (26 Feb 2026) — Bespoke RayFuel launcher icon + splash
+- ✅ **Bespoke mark** — bold "R" monogram in Cabinet-Grotesk-inspired Noto Sans Display Black on the Command Orange plate, with a subtle diagonal ray accent evoking motion/telemetry. Source `/app/frontend/public/brand/rayfuel-icon.svg` + rasterized 1024 layers (`rayfuel-foreground-1024.png`, `rayfuel-background-1024.png`, `rayfuel-icon-{square,round}-1024.png`).
+- ✅ **Adaptive icon** properly split into foreground (transparent, R + rays) and background (solid `#FF5A1F`) layers, plus square + round legacy launchers for pre-Android 8. All mipmap densities regenerated (`mdpi/hdpi/xhdpi/xxhdpi/xxxhdpi`). Verified inside the signed release APK via `aapt dump resources`.
+- ✅ **PWA icons refreshed** — `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, and `favicon.ico` all now use the new R mark so the browser tab, Chrome install-to-home-screen, and native app match.
+- ✅ **Branded splash** — Ink-black `#0B0B0B` background, centered RayFuel plate + "RAYFUEL" wordmark + "EVERY DROP. EVERY KILOMETRE. MEASURED." tagline. Installed as `res/drawable/splash.png` + `drawable-port` + `drawable-land`.
+- ✅ **Modern Android 12+ splash theme** — `AppTheme.NoActionBarLaunch` extended with `windowSplashScreenBackground` (ink black), `windowSplashScreenAnimatedIcon` (foreground R), and `windowSplashScreenIconBackgroundColor` (Command Orange). Falls back to the drawable on older Android.
+- ✅ **Capacitor plugin config** — `plugins.SplashScreen` in `capacitor.config.json` set to fade out after 1.2s over the same `#0B0B0B` background so the transition to the app is seamless.
+- ✅ **Rebuilt all 3 signed artifacts** — Release APK 4.7 MB, Release AAB 4.4 MB (Play-Store upload), Debug APK 6.8 MB. Signature unchanged (SHA-256 `E049…5B21`).
+
+
 - ✅ **Release keystore** generated once at `/app/dist/keystore/rayfuel-release.jks` — 2048-bit RSA, SHA384withRSA, validity 10,000 days (until 2054-01-06), DN `CN=RayFuel, OU=Mobile Apps, O=Raybotix Digital, L=Ahmedabad, ST=Gujarat, C=IN`, SHA-256 `E0:49:59:A3:2A:E7:C5:BD:F6:96:01:C1:17:E1:BC:3F:FB:6D:09:A6:D8:40:5F:A3:7F:F0:4C:77:64:30:5B:21`. Credentials stored at `/app/dist/keystore/CREDENTIALS.txt` (chmod 600).
 - ✅ **Gradle signing wired** — `android/app/build.gradle` reads `signingConfigs.release` from the git-ignored `android/keystore.properties`; falls back to the debug config when the file isn't present so `assembleDebug` still works anywhere.
 - ✅ **Signed artifacts** at `/app/dist/`: `RayFuel-release.apk` (4.4 MB, Play-Store-ready sideload), `RayFuel-release.aab` (4.2 MB, upload to Play Console), `RayFuel-debug.apk` (6.9 MB, dev sideload). Signature verified with `apksigner verify --print-certs`.
