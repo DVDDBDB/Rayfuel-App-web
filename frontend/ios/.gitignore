@@ -1,0 +1,7 @@
+# CocoaPods / Xcode generated
+App/Pods/
+App/build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+Podfile.lock

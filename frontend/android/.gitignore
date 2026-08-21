@@ -1,0 +1,11 @@
+# Capacitor / Gradle generated
+build/
+.gradle/
+local.properties
+app/build/
+app/release/
+.idea/
+*.iml
+captures/
+.externalNativeBuild/
+.cxx/

@@ -9,6 +9,7 @@ import { isPushSupported, pushPermission, subscribeToPush, unsubscribeFromPush, 
 import AccountPanel from "@/components/AccountPanel";
 import MembersPanel from "@/components/MembersPanel";
 import ThemeSwitcher from "@/components/ThemeSwitcher";
+import MobileAppPanel from "@/components/MobileAppPanel";
 
 export default function Settings() {
   const { user } = useAuth();
@@ -129,6 +130,9 @@ function ProfilePanel() {
       </form>
       <div className="md:col-span-3">
         <PushNotificationsPanel />
+      </div>
+      <div className="md:col-span-3">
+        <MobileAppPanel />
       </div>
     </div>
   );

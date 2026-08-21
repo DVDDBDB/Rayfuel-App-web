@@ -1,1 +1,9 @@
+apt-transport-https=2.6.1
+binfmt-support=2.2.2-2
 cron=3.0pl1-162
+gnupg=2.2.40-1.1+deb12u2
+imagemagick=8:6.9.11.60+dfsg-1.6+deb12u13
+libc6=2.36-9+deb12u14
+openjdk-17-jdk-headless=17.0.20+8-1~deb12u1
+qemu-user-static=1:7.2+dfsg-7+deb12u18+b3
+temurin-21-jdk=21.0.12.1.0+1-0

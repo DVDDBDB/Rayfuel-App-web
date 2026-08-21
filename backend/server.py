@@ -4175,6 +4175,42 @@ async def on_stop():
     client.close()
 
 
+# ---------- Mobile APK download ----------
+from fastapi.responses import FileResponse as _FileResponse
+
+APK_PATH = "/app/dist/RayFuel-debug.apk"
+
+
+@api.get("/mobile/apk-info")
+async def apk_info():
+    """Returns metadata about the latest built Android APK."""
+    if not os.path.exists(APK_PATH):
+        return {"available": False}
+    st = os.stat(APK_PATH)
+    return {
+        "available": True,
+        "filename": "RayFuel-debug.apk",
+        "size_bytes": st.st_size,
+        "size_mb": round(st.st_size / (1024 * 1024), 2),
+        "download_url": "/api/mobile/apk",
+        "package": "com.rayfuel.app",
+        "version": "1.0",
+    }
+
+
+@api.get("/mobile/apk")
+async def apk_download():
+    """Serves the RayFuel debug APK for direct install on Android devices."""
+    if not os.path.exists(APK_PATH):
+        raise HTTPException(status_code=404, detail="APK not built yet")
+    return _FileResponse(
+        APK_PATH,
+        media_type="application/vnd.android.package-archive",
+        filename="RayFuel-debug.apk",
+        headers={"Content-Disposition": 'attachment; filename="RayFuel-debug.apk"'},
+    )
+
+
 app.include_router(api)
 
 app.add_middleware(

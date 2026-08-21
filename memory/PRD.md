@@ -63,7 +63,17 @@ See `/app/memory/test_credentials.md`.
 - ✅ **Default Account** created and all legacy data assigned to it. The seeded admin becomes the Default Account's `account_owner`.
 - ✅ JWT payload now carries `account_id` alongside `sub`, `email`, `role`. Login/signup both mint tenant-scoped tokens.
 
-## Iteration 20 (26 Feb 2026) — RayFuel Phase 4-7: EV + Timeline + Ownership + AI
+## Iteration 21 (26 Feb 2026) — Android APK + iOS project (Capacitor wrap)
+- ✅ **Capacitor 7 shell** wrapping the existing React web build — same UI, same theme, same features, no code rewrite. Config at `/app/frontend/capacitor.config.json` (`appId: com.rayfuel.app`, `appName: RayFuel`, `webDir: build`, `androidScheme: https`).
+- ✅ **Android platform** at `/app/frontend/android/` — targetSdk 35, minSdk 23, adaptive launcher icons generated from `public/icon-maskable-512.png`, colors themed to RayFuel command orange `#FF5A1F`, permissions: INTERNET, ACCESS_NETWORK_STATE, CAMERA, READ_MEDIA_IMAGES.
+- ✅ **Working debug APK** at `/app/dist/RayFuel-debug.apk` (~6.9 MB) — bundles the web assets so it works offline for the shell and hits the deployed backend for data.
+- ✅ **iOS platform** at `/app/frontend/ios/` scaffolded via `npx cap add ios`. Actual `.ipa` still needs Xcode/macOS to archive.
+- ✅ **Public download endpoints** (`GET /api/mobile/apk-info`, `GET /api/mobile/apk`) — returns the APK with `Content-Disposition: attachment` + correct `application/vnd.android.package-archive` MIME.
+- ✅ **Settings → Profile** gained a `MobileAppPanel` tile with a Download APK button. Auto-hides inside the native app (`window.Capacitor?.isNativePlatform`).
+- ✅ **Toolchain (ARM64 pod)** — installed JDK 21 (Temurin), Android SDK cmdline-tools + platform-tools + platforms;android-34 + build-tools;34.0.0. `qemu-user-static` + aapt2 shim at `/root/android-shims/aapt2` so x86_64 build-tools run on ARM64. Documented in `/app/scripts/README-mobile.md`.
+- ✅ **Rebuild** with a single command: `bash /app/scripts/build-apk.sh`.
+
+
 - ✅ EV / PHEV / Hybrid powertrain on Vehicle; new **charging_sessions** collection with full CRUD + tenant-scoped indexes; delete-vehicle cascades to charging.
 - ✅ **Vehicle Timeline** now merges Refuels + Charging + Services + Bills + Documents in one chronological table with a colour-coded event badge and per-kind range totals.
 - ✅ **Ownership Costs** (`/api/reports/ownership-costs/{id}`) splits Operating (fuel + charging + service) vs full TCO (adds amortised insurance + straight-line depreciation from purchase_price/purchase_date/insurance_annual/depreciation_pct_annual). Frontend `OwnershipCostsCard` on VehicleDetail with Operating ⇆ TCO toggle.

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">RayFuel</string>
+    <string name="title_activity_main">RayFuel</string>
+    <string name="package_name">com.rayfuel.app</string>
+    <string name="custom_url_scheme">com.rayfuel.app</string>
+</resources>

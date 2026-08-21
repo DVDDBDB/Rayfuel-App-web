@@ -1,0 +1,9 @@
+{
+  "ignorePatterns": [
+    "frontend/android/**",
+    "frontend/ios/**",
+    "frontend/build/**",
+    "frontend/node_modules/**",
+    "**/*.min.js"
+  ]
+}

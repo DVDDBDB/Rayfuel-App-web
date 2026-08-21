@@ -1,0 +1,13 @@
+{
+	"appId": "com.rayfuel.app",
+	"appName": "RayFuel",
+	"webDir": "build",
+	"server": {
+		"androidScheme": "https",
+		"cleartext": false
+	},
+	"android": {
+		"allowMixedContent": false,
+		"captureInput": true
+	}
+}
