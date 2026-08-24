@@ -1,25 +1,27 @@
 import { NavLink, useNavigate } from "react-router-dom";
 import {
-  Fuel, Zap, Wrench, ShieldAlert, Receipt, FileCheck2, ChevronRight, ArrowLeft, Plus,
+  Fuel, Zap, Wrench, Receipt, FileCheck2, ChevronRight, ArrowLeft, Plus,
 } from "lucide-react";
 import { useEntitlements } from "@/context/EntitlementsContext";
 import { useAuth } from "@/context/AuthContext";
 
 /*
- * AddHub — dynamic + Log menu (Item 16).
+ * AddHub — dynamic + Log menu.
  * Options are filtered by:
- *   - user permissions  (Item 8)
+ *   - user permissions
  *   - subscription flags (existing entitlement service)
- * "Log Service" and "Log Repair" are structured forms.
- * "Upload Bill" opens the OCR-first camera flow.
+ *
+ * "Service / Repair Request" opens the Service page (workflow-driven
+ * approvals, quotes and completion — see /app/frontend/src/pages/Service.jsx).
+ * "Upload Service / Repair Bill" is the OCR-first camera flow which persists
+ * as a service_bill record and is visible on the Timeline.
  */
 const OPTIONS = [
-  { id: "refuel",    to: "/new",                        icon: Fuel,        title: "Log Fuel",     hint: "Petrol / Diesel / CNG fill-up. Snap the receipt to auto-fill.", perm: "add_fuel",       accent: "#FF5A1F" },
-  { id: "charging",  to: "/new/charging",               icon: Zap,         title: "Log Charging", hint: "EV / PHEV charging session — home or public.",                    perm: "add_charging",   flag: "ev_charging", accent: "#22D3EE" },
-  { id: "service",   to: "/log/service",                icon: Wrench,      title: "Log Service",  hint: "Structured routine service entry — workshop, parts, labour.",     perm: "log_service",    accent: "#FBBF24" },
-  { id: "repair",    to: "/log/repair",                 icon: ShieldAlert, title: "Log Repair",   hint: "Log a breakdown / accident / diagnostic repair.",                 perm: "log_repair",     accent: "#EF4444" },
-  { id: "bill",      to: "/log/upload-bill",            icon: Receipt,     title: "Upload Bill",  hint: "Camera-first. AI OCR extracts vendor, items and total.",         perm: "upload_invoice", accent: "#F472B6" },
-  { id: "document",  to: "/documents",                  icon: FileCheck2,  title: "Upload Document",hint: "RC, Insurance or PUC — kept safe with expiry reminders.",       perm: "view_documents", accent: "#34D399" },
+  { id: "refuel",         to: "/new",             icon: Fuel,        title: "Add Refuel",                    hint: "Petrol / Diesel / CNG fill-up. Snap the receipt to auto-fill.",      perm: "add_fuel",       accent: "#FF5A1F" },
+  { id: "charging",       to: "/new/charging",    icon: Zap,         title: "Add Charging",                  hint: "EV / PHEV charging session — home or public.",                        perm: "add_charging",   flag: "ev_charging", accent: "#22D3EE" },
+  { id: "service-request",to: "/service",         icon: Wrench,      title: "Service / Repair Request",      hint: "Raise a request, get admin approval, and track it to completion.",    permAny: ["log_service", "log_repair"], accent: "#FBBF24" },
+  { id: "bill",           to: "/log/upload-bill", icon: Receipt,     title: "Upload Service / Repair Bill",  hint: "Camera-first. AI OCR extracts vendor, items and total.",              perm: "upload_invoice", accent: "#F472B6" },
+  { id: "document",       to: "/documents",       icon: FileCheck2,  title: "Upload Document",               hint: "RC, Insurance or PUC — kept safe with expiry reminders.",             perm: "view_documents", accent: "#34D399" },
 ];
 
 export default function AddHub() {
@@ -30,6 +32,7 @@ export default function AddHub() {
   const options = OPTIONS.filter((o) => {
     if (o.flag && !flag(o.flag)) return false;
     if (o.perm && !hasPerm(o.perm)) return false;
+    if (o.permAny && !o.permAny.some((p) => hasPerm(p))) return false;
     return true;
   });
 

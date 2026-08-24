@@ -3472,6 +3472,255 @@ async def vehicle_timeline(
     }
 
 
+# ---------- Multi-vehicle unified timeline (main-nav Timeline page) ----------
+def _visible_vehicle_ids(user: dict, all_ids: List[str]) -> Optional[List[str]]:
+    """Return the subset of vehicle IDs a sub-user is allowed to see.
+
+    - Super admins and admins: all vehicles under their tenant (returns None
+      so callers know "no additional filter").
+    - Non-admins with `assigned_vehicle_ids`: only those.
+    - Non-admins without any assignment: no restriction (same as admin,
+      matches historical behaviour).
+    """
+    if is_super_admin(user) or user.get("is_admin"):
+        return None
+    assigned = user.get("assigned_vehicle_ids") or []
+    if not assigned:
+        return None
+    return [v for v in all_ids if v in assigned]
+
+
+@api.get("/reports/timeline")
+async def unified_timeline(
+    vehicle_id: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    limit: int = 500,
+    user: dict = Depends(get_current_user),
+):
+    """Unified chronological history across every vehicle the caller can see.
+
+    Query params:
+      - vehicle_id (optional): scope to a single vehicle. If unset -> all
+        vehicles the caller is authorised for.
+      - date_from / date_to (ISO): inclusive window.
+      - limit: cap the response (default 500, hard max 2000).
+    """
+    limit = max(1, min(limit, 2000))
+
+    # 1) Resolve visible vehicles for this caller
+    veh_scope: dict = {}
+    if vehicle_id:
+        veh_scope["id"] = vehicle_id
+    all_vehicles = await db.vehicles.find(
+        scope(user, veh_scope), {"_id": 0, "id": 1, "number": 1, "name": 1, "fuel_type": 1, "powertrain": 1}
+    ).to_list(2000)
+    if vehicle_id and not all_vehicles:
+        raise HTTPException(404, "Vehicle not found")
+    all_ids = [v["id"] for v in all_vehicles]
+    restricted = _visible_vehicle_ids(user, all_ids)
+    if restricted is not None:
+        all_vehicles = [v for v in all_vehicles if v["id"] in restricted]
+        all_ids = [v["id"] for v in all_vehicles]
+    if not all_ids:
+        return {"events": [], "vehicles": [], "totals": {"count": 0}}
+
+    veh_map = {v["id"]: v for v in all_vehicles}
+
+    # 2) Build window filter
+    range_q: dict = {}
+    if date_from or date_to:
+        r: dict = {}
+        if date_from:
+            r["$gte"] = date_from
+        if date_to:
+            r["$lte"] = (date_to + "T23:59:59Z") if len(date_to) == 10 else date_to
+        range_q = r
+
+    def _q(base_key: str) -> dict:
+        q = {"vehicle_id": {"$in": all_ids}}
+        if range_q:
+            q[base_key] = range_q
+        return scope(user, q)
+
+    refuels = await db.refuels.find(_q("refuelled_at"), {"_id": 0}).to_list(limit * 3)
+    charging = await db.charging_sessions.find(_q("session_at"), {"_id": 0}).to_list(limit * 3)
+    logs = await db.service_logs.find(_q("date"), {"_id": 0}).to_list(limit * 3)
+    reqs = await db.service_requests.find(
+        {**_q("created_at"), "status": {"$in": ["approved", "in_progress", "completed", "pending"]}},
+        {"_id": 0},
+    ).to_list(limit * 3)
+    bills = await db.service_bills.find(_q("date"), {"_id": 0}).to_list(limit * 3)
+    documents = await db.vehicle_documents.find(_q("uploaded_at"), {"_id": 0}).to_list(limit * 3)
+
+    def _veh_info(vid: str) -> dict:
+        v = veh_map.get(vid) or {}
+        return {
+            "id": vid,
+            "number": v.get("number"),
+            "name": v.get("name"),
+            "fuel_type": v.get("fuel_type"),
+            "powertrain": v.get("powertrain"),
+        }
+
+    events: List[dict] = []
+    for r in refuels:
+        events.append({
+            "kind": "fuel",
+            "record_type": "refuel",
+            "id": r.get("id"),
+            "vehicle": _veh_info(r.get("vehicle_id")),
+            "date": r.get("refuelled_at"),
+            "odometer": r.get("odometer"),
+            "amount": r.get("amount") or 0,
+            "quantity": r.get("litres"),
+            "quantity_unit": "L",
+            "rate": r.get("rate"),
+            "fuel_type": r.get("fuel_type"),
+            "title": f"Refuel · {(r.get('litres') or 0):.2f} L",
+            "subtitle": r.get("station") or None,
+            "ai_alert": r.get("wear_alert") or None,
+        })
+    for c in charging:
+        events.append({
+            "kind": "charging",
+            "record_type": "charging",
+            "id": c.get("id"),
+            "vehicle": _veh_info(c.get("vehicle_id")),
+            "date": c.get("session_at"),
+            "odometer": c.get("odometer"),
+            "amount": c.get("cost") or c.get("amount") or 0,
+            "quantity": c.get("kwh"),
+            "quantity_unit": "kWh",
+            "location_type": c.get("location_type"),
+            "provider": c.get("provider"),
+            "title": f"EV Charge · {(c.get('kwh') or 0):.1f} kWh",
+            "subtitle": (c.get("location_type") or "home").title() + (f" · {c.get('provider')}" if c.get("provider") else ""),
+        })
+    for lg in logs:
+        kind = lg.get("kind") or "routine"
+        events.append({
+            "kind": kind,  # routine | repair
+            "record_type": "service_log",
+            "id": lg.get("id"),
+            "vehicle": _veh_info(lg.get("vehicle_id")),
+            "date": lg.get("date"),
+            "odometer": lg.get("odometer"),
+            "amount": (lg.get("total") or lg.get("labour") or 0),
+            "category": lg.get("category"),
+            "title": lg.get("title") or ("Routine Service" if kind == "routine" else "Repair"),
+            "subtitle": lg.get("category") or lg.get("workshop") or None,
+            "components": lg.get("components") or lg.get("parts_list") or None,
+        })
+    for r in reqs:
+        kind = r.get("kind") or "repair"
+        events.append({
+            "kind": kind,
+            "record_type": "service_request",
+            "id": r.get("id"),
+            "vehicle": _veh_info(r.get("vehicle_id")),
+            "date": r.get("created_at"),
+            "odometer": r.get("odometer"),
+            "amount": r.get("approved_amount") or r.get("quoted_amount") or 0,
+            "status": r.get("status"),
+            "category": r.get("category"),
+            "title": r.get("title") or ("Service Request" if kind == "routine" else "Repair Request"),
+            "subtitle": (r.get("status") or "pending").replace("_", " ").title() + (f" · {r.get('reason')}" if r.get("reason") else ""),
+        })
+    for b in bills:
+        events.append({
+            "kind": "bill",
+            "record_type": "service_bill",
+            "id": b.get("id"),
+            "vehicle": _veh_info(b.get("vehicle_id")),
+            "date": b.get("date"),
+            "odometer": b.get("odometer"),
+            "amount": b.get("total_amount") or 0,
+            "vendor": b.get("vendor"),
+            "items_count": len(b.get("items") or []),
+            "category": b.get("category"),
+            "title": f"Bill · {b.get('vendor') or 'Workshop'}",
+            "subtitle": (b.get("items") or [{}])[0].get("name") if b.get("items") else None,
+            "ai_alert": b.get("anomaly") or None,
+        })
+    for d in documents:
+        events.append({
+            "kind": "document",
+            "record_type": "vehicle_document",
+            "id": d.get("id"),
+            "vehicle": _veh_info(d.get("vehicle_id")),
+            "date": d.get("uploaded_at"),
+            "odometer": None,
+            "amount": 0,
+            "doc_type": d.get("doc_type"),
+            "title": f"{(d.get('doc_type') or 'Doc').upper()} uploaded",
+            "subtitle": d.get("ocr_summary") or d.get("filename"),
+        })
+
+    # 3) Sort newest first (date desc) and cap
+    events.sort(key=lambda e: (e.get("date") or ""), reverse=True)
+    events = events[:limit]
+
+    totals = {
+        "count": len(events),
+        "refuel": sum(1 for e in events if e["kind"] == "fuel"),
+        "charging": sum(1 for e in events if e["kind"] == "charging"),
+        "service": sum(1 for e in events if e["kind"] in ("routine", "repair") and e["record_type"] in ("service_log", "service_request")),
+        "bill": sum(1 for e in events if e["kind"] == "bill"),
+        "document": sum(1 for e in events if e["kind"] == "document"),
+    }
+    return {
+        "events": events,
+        "vehicles": [
+            {"id": v["id"], "number": v.get("number"), "name": v.get("name"), "fuel_type": v.get("fuel_type")}
+            for v in all_vehicles
+        ],
+        "totals": totals,
+    }
+
+
+@api.get("/reports/timeline-event/{record_type}/{event_id}")
+async def timeline_event_detail(
+    record_type: str,
+    event_id: str,
+    user: dict = Depends(get_current_user),
+):
+    """Return the full underlying record for a single timeline card."""
+    coll_map = {
+        "refuel": "refuels",
+        "charging": "charging_sessions",
+        "service_log": "service_logs",
+        "service_request": "service_requests",
+        "service_bill": "service_bills",
+        "vehicle_document": "vehicle_documents",
+    }
+    coll_name = coll_map.get(record_type)
+    if not coll_name:
+        raise HTTPException(400, f"Unknown record_type: {record_type}")
+    doc = await db[coll_name].find_one(scope(user, {"id": event_id}), {"_id": 0})
+    if not doc:
+        raise HTTPException(404, "Record not found")
+    # Enforce assigned-vehicle scope for sub-users
+    vid = doc.get("vehicle_id")
+    if vid and not user.get("is_admin") and not is_super_admin(user):
+        assigned = user.get("assigned_vehicle_ids") or []
+        if assigned and vid not in assigned:
+            raise HTTPException(403, "You are not assigned to this vehicle")
+    # Attach vehicle info for the detail panel
+    vehicle = None
+    if vid:
+        v = await db.vehicles.find_one(scope(user, {"id": vid}), {"_id": 0}) or {}
+        if v:
+            vehicle = {
+                "id": v.get("id"),
+                "number": v.get("number"),
+                "name": v.get("name"),
+                "fuel_type": v.get("fuel_type"),
+                "powertrain": v.get("powertrain"),
+            }
+    return {"record_type": record_type, "record": doc, "vehicle": vehicle}
+
+
 # ---------- Routine service analytics ----------
 @api.get("/reports/routine-analysis/{vehicle_id}")
 async def routine_analysis(vehicle_id: str, user: dict = Depends(get_current_user)):

@@ -54,7 +54,19 @@ See `/app/memory/test_credentials.md`.
 - P3: (done) PWA + offline receipt capture with sync
 
 
-## Iteration 24 (24 Feb 2026) — V3 defect closure: Stripe, city sync, light theme, scraper
+## Iteration 25 (24 Feb 2026) — Unified Timeline + revamped + Log menu
+- ✅ **`GET /api/reports/timeline`** — multi-vehicle chronological history endpoint that fans out across `refuels`, `charging_sessions`, `service_logs`, `service_requests`, `service_bills`, and `vehicle_documents`. Respects tenant scope plus `assigned_vehicle_ids` for sub-users (drivers only see their assigned vehicles). Supports optional `vehicle_id`, `date_from`, `date_to`, `limit` (default 500, max 2000). Response includes per-event `vehicle` metadata, `record_type`, `quantity`, `amount`, `ai_alert`, and `category`.
+- ✅ **`GET /api/reports/timeline-event/{record_type}/{event_id}`** — returns the full underlying record for a single card, including line items, OCR text, receipt URLs and component lists. Enforces the same account + assigned-vehicle scope so sub-users can't read foreign records via a guessed ID.
+- ✅ **`/timeline` page** (`/app/frontend/src/pages/Timeline.jsx`) — new dedicated page with (1) `All Vehicles ▼` selector auto-populated from the caller's authorised fleet, (2) `All / Refuels / Charging / Service / Repairs / Bills / Documents` filter chips, (3) totals strip, (4) vertical-rail card list, (5) empty-state, (6) auto-refresh on window focus so brand-new refuels/charges/bills appear without a manual reload. Every card is clickable and opens a full-record modal.
+- ✅ **`TimelineEventDetail` slide-over** (`/app/frontend/src/components/TimelineEventDetail.jsx`) — modal that fetches the underlying record and renders vehicle info, quick stats (date/odometer/amount/quantity), record-specific details (refuel, charging, service log, service request, service bill, document), line items, components, receipt attachment links, OCR extract, and any AI alert. Closes on ESC or overlay click.
+- ✅ **Main-header nav** — `Timeline` now sits between `Garage` and `Add` in the desktop header. Mobile bottom bar swapped `Insights` → `Timeline` (Insights remains available from the desktop nav + Home page).
+- ✅ **`+ Log` menu overhaul** (`/app/frontend/src/pages/AddHub.jsx`):
+  - Removed **Log Service** and **Log Repair** (structured forms) as requested.
+  - Kept/renamed: **Add Refuel** → `/new`, **Add Charging** → `/new/charging`, **Upload Service / Repair Bill** → `/log/upload-bill`, **Upload Document** → `/documents`.
+  - Added **Service / Repair Request** → `/service` (existing approvals-driven Service page) — gated by `log_service OR log_repair` so drivers who can log either activity see the request card.
+- ✅ **Verified end-to-end** (Playwright + curl): admin sees all 6 fleet vehicles + 26 events; kind-chip filter isolates card types; vehicle-picker scopes to a single vehicle (9 events for BM-0D09E); driver `driver1@test.com` sees only their 1 assigned vehicle and empty timeline; card click opens the detail modal with the full record. All 35 backend regression tests remain green.
+
+
 - ✅ **Partial fuel-rate override MERGE fix** — `upgrade.py::rates_fuel` now layers the tenant override on top of the base city rate so `PUT /rates/fuel/override {city, petrol: 120}` no longer wipes Diesel/CNG for the tenant. Base is resolved from `city_fuel_prices` (global) → legacy `settings.fuel_prices` → empty.
 - ✅ **Per-city scraper hardened** — `_scrape_price` now (1) rejects a redirect away from the requested city slug (Bengaluru → country page), (2) uses `<td><a>City</a></td><td>&#x20b9;PRICE</td>` table extraction, (3) reads the `<title>` value for city-specific pages (Rs. 111.21/Ltr etc.), (4) validates 30-250 INR band, and (5) tries goodreturns aliases (Bengaluru→bangalore, Gurugram→gurgaon, Kochi→cochin). Delhi now 102.12/95.2/83.09, Mumbai 111.21/97.83/86.00 — no more cross-city 111.21 leakage.
 - ✅ **`sync_fuel_prices` no longer merges** the previous global settings doc into the response; only scraped keys are persisted per city with `estimated:false`, missing keys are simply absent instead of being carried over from another city.

@@ -1,7 +1,7 @@
 import { NavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
 import {
-  Gauge, LogOut, Fuel, Home, Car, Plus, Sparkles, User,
+  Gauge, LogOut, Fuel, Home, Car, Plus, Sparkles, User, Clock,
 } from "lucide-react";
 import OfflineIndicator from "@/components/OfflineIndicator";
 import NotificationsBell from "@/components/NotificationsBell";
@@ -51,6 +51,9 @@ export default function Layout({ children }) {
             </NavLink>
             <NavLink to="/garage" className={linkClass} data-testid="nav-garage">
               <Car size={16} /> Garage
+            </NavLink>
+            <NavLink to="/timeline" className={linkClass} data-testid="nav-timeline">
+              <Clock size={16} /> Timeline
             </NavLink>
             <NavLink to="/add" className={linkClass} data-testid="nav-add">
               <Plus size={16} /> Add
@@ -121,9 +124,9 @@ export default function Layout({ children }) {
             </NavLink>
           </div>
 
-          <NavLink to="/insights" className={tabClass} data-testid="tab-insights">
-            <Sparkles size={20} />
-            <span>Insights</span>
+          <NavLink to="/timeline" className={tabClass} data-testid="tab-timeline">
+            <Clock size={20} />
+            <span>Timeline</span>
           </NavLink>
           <NavLink to="/profile" className={tabClass} data-testid="tab-profile">
             <User size={20} />

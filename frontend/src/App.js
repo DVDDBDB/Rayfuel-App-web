@@ -31,6 +31,7 @@ import TutorialCenter from "@/pages/TutorialCenter";
 import SubscriptionCheckout from "@/pages/SubscriptionCheckout";
 import PaymentSuccess from "@/pages/PaymentSuccess";
 import PaymentCancel from "@/pages/PaymentCancel";
+import Timeline from "@/pages/Timeline";
 
 function NotFoundPage() {
   return (
@@ -74,6 +75,7 @@ function App() {
               {/* Primary 5-tab navigation */}
               <Route path="/" element={<ProtectedShell><Dashboard /></ProtectedShell>} />
               <Route path="/garage" element={<ProtectedShell><Vehicles /></ProtectedShell>} />
+              <Route path="/timeline" element={<ProtectedShell><Timeline /></ProtectedShell>} />
               <Route path="/add" element={<ProtectedShell><AddHub /></ProtectedShell>} />
               <Route path="/insights" element={<ProtectedShell><Insights /></ProtectedShell>} />
               <Route path="/profile" element={<ProtectedShell><Settings /></ProtectedShell>} />
