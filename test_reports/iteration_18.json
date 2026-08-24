@@ -1,0 +1,112 @@
+{
+  "summary": "Iteration 18 full sweep of the RayFuel v3 push (20 requested items). Backend: created /app/backend/tests/test_iter18_v3.py (20 pytest cases). All 6 iteration-17 defects are confirmed FIXED (roll-up field names + service_logs, OCR blank-image guardrail, city-aware fuel rates + sync-cities, strict unknown-permission 422, service-log total persistence, VehicleOut Electric/Hybrid/PHEV no longer 500s) and all 4 new endpoints behave (PUT/DELETE /rates/fuel/override with tenant isolation, POST /subscription/request-upgrade incl. 404, /entitlements all_plans+days_remaining, /super/rates/fuel/sync-cities incl. 403 for non-super). 16/20 pass; the 4 failing tests are NEW defects found this round (partial-override data loss, driver RBAC on rates + upgrade requests, bogus scraped rate values). Frontend: verified header CitySelector on / /garage /add /insights /profile, 404 catch-all + Go home, Ask RayFuel chips always visible (9 chips, click -> /ai/ask 200 + new turn), Fuel & Energy panel edit/save/toast/reset + auto-refetch on header city change (Ahmedabad -> Mumbai), Manage Subscription (current-plan-card, limit tiles, 3 plan tiles, monthly<->annual toggle 299/mo -> 2999/yr), Pro comparison modal (3 plans, green ticks / grey X, no strikethrough bug), light theme applies visually (data-appearance=light, inline --bg-surface #FFFFFF, persists across navigation). LogService total auto-fill is broken, LockedFeature is not wired into any page, and light theme has real contrast defects.",
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "PUT /api/rates/fuel/override",
+        "issue": "Partial override destroys the other fuels. PUT {city:'Ahmedabad', petrol:120} makes the subsequent GET /api/rates/fuel?city=Ahmedabad return rates={'Petrol':120.0} only — Diesel and CNG disappear entirely (the override doc replaces the whole rates dict instead of merging over the city rate). In the UI the Diesel/CNG inputs go blank and every downstream cost calc loses those rates. Fix: merge the override on top of the resolved city rates, or merge per-key on read.",
+        "priority": "CRITICAL"
+      },
+      {
+        "endpoint": "PUT/DELETE /api/rates/fuel/override, POST /api/subscription/request-upgrade",
+        "issue": "No RBAC. driver1@test.com (role=driver) successfully PUT a tenant-wide fuel-rate override (200, GET then returns Petrol 1.11 custom:true for the whole account) and successfully POSTed a subscription upgrade request (200). Both should be require_admin / account_owner only (and the corresponding UI panels should be hidden for non-admins — a driver currently sees the full Manage Subscription + rate editor on /profile).",
+        "priority": "HIGH"
+      },
+      {
+        "endpoint": "POST /api/super/rates/fuel/sync-cities  -> GET /api/rates/fuel",
+        "issue": "Scraped city rates are wrong but reported as authoritative (estimated:false, source:'goodreturns.in'). Probed server._sync_fuel_prices_sync directly: Delhi -> {Petrol:111.21, Diesel:111.21, CNG:111.21} (real Delhi is ~94.7/87.7/~75), Mumbai -> Petrol 111.21 (real ~103.5), and CNG is 111.21 for EVERY city because the CNG source URL is hardcoded city-agnostic (https://www.goodreturns.in/cng-price.html). _scrape_price is picking up an unrelated number from the page. Additionally sync_fuel_prices() computes merged = {**previous_global_settings_value, **scraped} and sync-cities persists that merged dict per city, so any fuel that fails to scrape for city B silently inherits city A's value while still being flagged estimated:false. Needs a per-fuel/per-city parse with validation (plausible range + city name assertion) and must write ONLY freshly scraped keys, marking the rest estimated:true.",
+        "priority": "HIGH"
+      }
+    ],
+    "minor": [
+      {
+        "endpoint": "GET /api/rates/fuel (as super_admin)",
+        "issue": "scope(super_admin) returns {} so the tenant-override lookup matches the GLOBAL city_fuel_prices doc; super admin sees custom:true for a non-custom global rate (Mumbai). Cosmetic today, but a super_admin PUT /rates/fuel/override would write an account-scoped doc with no account_id and could shadow the global record."
+      },
+      {
+        "endpoint": "GET /api/entitlements",
+        "issue": "usage does not include ai_used or storage_mb, so the Manage Subscription 'AI usage' and 'Storage' tiles always render '0 / —' and '— / — MB'. Either return those counters or drop the tiles."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "LogService (/log/service)",
+        "issue": "Total auto-fill is sticky/one-shot. Entering Labour=1200 immediately writes 1200.00 into Total; entering Parts=3400 afterwards does NOT update it because the effect is guarded by `!form.total_amount`. Result: label reads 'TOTAL (AUTO 4600)' while the input shows 1200.00, and the POST /service-logs sends total_amount=1200 — the exact defect this item was meant to fix. Fix: track whether the user manually edited Total (dirty flag) instead of testing for emptiness.",
+        "selector": "[data-testid=\"log-service-total\"]",
+        "priority": "HIGH"
+      },
+      {
+        "component": "LockedFeature.jsx",
+        "issue": "Component is not imported anywhere (dead code) — no page renders data-testid='locked-feature-*' (Insights still uses its own legacy 'locked-*' card). Also its Go Pro link points to /settings#manage-subscription, and the /settings route is a <Navigate to='/profile'> which drops the hash, so the user lands at the top of /profile instead of the subscription section.",
+        "selector": "[data-testid^=\"locked-feature-\"]",
+        "priority": "MEDIUM"
+      },
+      {
+        "component": "Appearance / light theme",
+        "issue": "In light mode all text inputs render with a black background (the .input utility hardcodes the dark surface), e.g. the Change Password fields on /profile are black boxes on a white card. The active Settings tab label is also white-on-white (invisible). Light mode needs the shared .input / tab styles moved onto CSS variables.",
+        "selector": ".input, [data-testid=\"cp-current\"]",
+        "priority": "HIGH"
+      },
+      {
+        "component": "Appearance persistence",
+        "issue": "Theme leaks across users in the same browser: after setting Light as admin and logging in as driver1@test.com, the driver's session rendered in light theme (localStorage not namespaced/cleared on logout, user preference from /user/preferences not applied on login).",
+        "selector": "[data-testid=\"theme-light-btn\"]",
+        "priority": "MEDIUM"
+      },
+      {
+        "component": "Global (all routes)",
+        "issue": "React console error on every page load: 'In HTML, <span> cannot be a child of <option>. This will cause a hydration error.' Source is a <select> whose <option> children contain an element. Should be cleaned up (noise hides real errors).",
+        "selector": "select option",
+        "priority": "LOW"
+      }
+    ],
+    "integration_issues": [
+      {
+        "flow": "Driver on /profile",
+        "issue": "Non-admin (driver) sees and can use the Manage Subscription plan buttons and the Fuel & Energy override editor; both calls succeed server-side (see backend RBAC issue).",
+        "affected_selectors": ["[data-testid=\"manage-subscription\"]", "[data-testid=\"fuel-energy-panel\"]", "[data-testid=\"save-rates-btn\"]"]
+      }
+    ],
+    "design_issues": [
+      {
+        "screen": "Header / pages",
+        "issues": [
+          "City chip is duplicated: header-city plus a second CitySelector inside the Fuel & Energy panel and on /log/service — three city pickers visible on /profile.",
+          "Login page brands the product 'FUELTRACK' while the authenticated shell says 'RAYFUEL' (and plan names are 'FuelTrack Pro/Business') — inconsistent naming.",
+          "Manage Subscription 'AI usage' and 'Storage' tiles show empty placeholders (see backend minor)."
+        ]
+      }
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter18_v3.py",
+    "/app/test_reports/pytest/iter18.xml"
+  ],
+  "action_items": [
+    "Merge partial fuel-rate overrides with the city rate instead of replacing the whole rates dict (PUT /rates/fuel/override).",
+    "Gate PUT/DELETE /rates/fuel/override and POST /subscription/request-upgrade behind require_admin, and hide ManageSubscription/rate-editor UI for non-admins.",
+    "Fix the goodreturns scraper: per-city CNG URL, per-fuel parse validation, and stop persisting the previous city's merged values as estimated:false.",
+    "Fix LogService total auto-fill to recompute on labour/parts change unless the user manually edited Total.",
+    "Wire LockedFeature into the gated Insights/health sections and point Go Pro at /profile#manage-subscription (hash survives no redirect).",
+    "Fix light-theme contrast: .input black background and invisible active tab label; clear/namespace the appearance preference on logout.",
+    "Expose usage.ai_used and usage.storage_mb in /entitlements or remove those limit tiles.",
+    "Remove the <span> inside <option> causing a React hydration error on every page."
+  ],
+  "critical_code_review_comments": [
+    "upgrade.py override_fuel_rate(): builds a fresh rates dict from only the provided keys — read path must layer override over city rates key-by-key.",
+    "server.py sync_fuel_prices(): 'merged = {**current, **scraped}' makes the global settings doc a cross-city carry-over source; sync-cities then stores it per-city with estimated:false. Persist only scraped keys.",
+    "server.py _sync_fuel_prices_sync(): CNG URL is not city-parameterised; add plausibility bounds (e.g. 50-200) and verify the page belongs to the requested city before trusting the number.",
+    "upgrade.py rates_fuel(): step 1 uses {**scope(user), ...}; for super_admin scope()=={} so a global doc is reported as custom:true. Require an explicit account_id filter.",
+    "server.py is 4467 lines and upgrade.py 783 — split into routers (rates, subscription, service) per the 700-line guideline."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter18_v3.py"],
+  "success_rate": {"backend": "80% (16/20 pytest; all 20 requested contract items verified, 4 new defects)", "frontend": "85% (12/14 UI items pass; LogService autofill + LockedFeature integration fail)"},
+  "seed_data_creation": "Temporary service_logs (TEST_iter18 routine/repair/total) and a temp Electric vehicle doc — all deleted in teardown. Global city_fuel_prices now populated for Mumbai/Delhi (+Ahmedabad/Pune from earlier probes) via one sync-cities call. Tenant fuel-rate overrides created during tests were deleted.",
+  "should_call_test_agent_after_fix": true,
+  "should_main_agent_self_test": false,
+  "test_credentials": "/app/memory/test_credentials.md — admin@fueltrack.app/admin123, superadmin@fueltrack.app/super123, rakesh@test.com/pass1234, driver1@test.com/driverpw123 (all valid)",
+  "context_for_next_testing_agent": "Run `pytest /app/backend/tests/test_iter18_v3.py -v` — classes TestRollUpFields, TestOcrGuardrail, TestFuelRatesCity, TestFuelRateOverride, TestPermsStrict, TestElectricVehicle, TestEntitlementsV3 should all stay green; class TestIter18Defects contains the 4 open defects (partial-override merge, driver RBAC x2, bogus Delhi scrape) and should flip to green once fixed. Note: /api/super/rates/fuel/sync-cities makes 3 outbound calls per city — call it with at most 2 cities. Default Account is Free plan with vehicles 6/1 over the limit, so POST /vehicles returns 402; use a direct mongo insert (as in TestElectricVehicle) when a vehicle is needed. Frontend testids: header-city, city-search-input, city-option-<slug>, fuel-energy-panel, rate-petrol/diesel/cng, save-rates-btn, reset-rates-btn, manage-subscription, current-plan-card, limit-vehicles/members, plan-free/pro/business, billing-toggle-btn, dashboard-upgrade-cta, manage-plan-modal, ask-suggestion, not-found-page, not-found-home-btn, log-service-labour/parts/total. Login testids are login-email-input / login-password-input / login-submit-button.",
+  "rca_of_the_issue": "1) Partial override: override_fuel_rate() persists only the keys sent by the client and rates_fuel() returns that doc verbatim as the winning source, so unspecified fuels vanish. 2) Bad rates: _sync_fuel_prices_sync uses a city-agnostic CNG URL and an unvalidated price regex (returns 111.21 for Delhi petrol/diesel/CNG), while sync_fuel_prices merges the previous global doc into the result, so sync-cities stores cross-city carry-over values flagged estimated:false. 3) LogService total: the auto-fill effect is guarded by !form.total_amount, so the first keystroke in Labour locks the Total at the labour-only value. 4) RBAC: the new rate-override and upgrade-request endpoints use Depends(get_current_user) instead of require_admin."
+}

@@ -19,6 +19,7 @@ export default function MembersPanel() {
   const [busy, setBusy] = useState(false);
   const [inviteForm, setInviteForm] = useState({ email: "", name: "", role: "driver" });
   const [lastInviteUrl, setLastInviteUrl] = useState("");
+  const [permMember, setPermMember] = useState(null);
 
   const load = async () => {
     setLoading(true);
@@ -173,6 +174,13 @@ export default function MembersPanel() {
                           {m.status === "suspended" ? "Reactivate" : "Suspend"}
                         </button>
                         <button
+                          onClick={() => setPermMember(m)}
+                          className="text-xs border border-[#262626] px-2 py-1 hover:bg-[#141414] hover:border-[#FF5A1F]/50"
+                          data-testid={`edit-perms-${m.id}`}
+                        >
+                          Permissions
+                        </button>
+                        <button
                           onClick={() => remove(m)}
                           className="text-xs border border-[#262626] px-2 py-1 text-[#A3A3A3] hover:text-red-400 hover:border-red-500/50 inline-flex items-center gap-1"
                           data-testid={`remove-${m.id}`}
@@ -246,6 +254,102 @@ export default function MembersPanel() {
           </form>
         </div>
       )}
+
+      {permMember && (
+        <PermissionsModal
+          member={permMember}
+          onClose={() => setPermMember(null)}
+          onSaved={() => { setPermMember(null); load(); }}
+        />
+      )}
+    </div>
+  );
+}
+
+function PermissionsModal({ member, onClose, onSaved }) {
+  const [catalog, setCatalog] = useState({ permissions: [], defaults_by_role: {} });
+  const [vehicles, setVehicles] = useState([]);
+  const [perms, setPerms] = useState([]);
+  const [assigned, setAssigned] = useState([]);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    api.get("/members/permissions").then((r) => setCatalog(r.data));
+    api.get("/vehicles").then((r) => setVehicles(r.data || []));
+    const defaultPerms = (member?.permissions && member.permissions.length)
+      ? member.permissions
+      : [];
+    setPerms(defaultPerms);
+    setAssigned(member?.assigned_vehicle_ids || []);
+  }, [member]);
+
+  useEffect(() => {
+    if (perms.length === 0 && catalog.defaults_by_role && member?.role) {
+      const d = catalog.defaults_by_role[member.role] || [];
+      setPerms(d);
+    }
+  }, [catalog, member, perms.length]);
+
+  const toggle = (p) => setPerms((cur) => cur.includes(p) ? cur.filter((x) => x !== p) : [...cur, p]);
+  const toggleVeh = (id) => setAssigned((cur) => cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await api.patch(`/members/${member.id}/permissions`, { permissions: perms, assigned_vehicle_ids: assigned });
+      toast.success("Permissions updated");
+      onSaved?.();
+    } catch (e) {
+      toast.error(formatApiError(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
+      <div className="w-full max-w-2xl rounded-2xl border border-[var(--border-line)] bg-[var(--bg-surface)] p-6 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()} data-testid="permissions-modal">
+        <div className="flex items-start justify-between mb-4">
+          <div>
+            <p className="ft-overline">MEMBER PERMISSIONS</p>
+            <h3 className="font-display text-2xl font-bold tracking-tight">{member.name || member.email}</h3>
+            <p className="text-xs text-[var(--text-muted)] mt-1">Role: {member.role}</p>
+          </div>
+          <button onClick={onClose}><X size={18}/></button>
+        </div>
+
+        <div className="mb-5">
+          <div className="ft-overline mb-2">ACTIONS</div>
+          <div className="grid grid-cols-2 gap-2">
+            {(catalog.permissions || []).map((p) => (
+              <label key={p} className={"flex items-center gap-2 rounded-lg border p-2 text-sm cursor-pointer " + (perms.includes(p) ? "border-[#FF5A1F] bg-[#FF5A1F]/10" : "border-[var(--border-line)]") }>
+                <input type="checkbox" checked={perms.includes(p)} onChange={() => toggle(p)} data-testid={`perm-${p}`} />
+                <span>{p.replace(/_/g, ' ')}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <div className="ft-overline mb-2">ASSIGN VEHICLES</div>
+          <p className="text-xs text-[var(--text-muted)] mb-2">Leave empty to grant access to all account vehicles.</p>
+          <div className="grid grid-cols-2 gap-2">
+            {vehicles.map((v) => (
+              <label key={v.id} className={"flex items-center gap-2 rounded-lg border p-2 text-sm cursor-pointer " + (assigned.includes(v.id) ? "border-[#FF5A1F] bg-[#FF5A1F]/10" : "border-[var(--border-line)]") }>
+                <input type="checkbox" checked={assigned.includes(v.id)} onChange={() => toggleVeh(v.id)} data-testid={`assign-${v.id}`} />
+                <span className="truncate">{v.number} · {v.name}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div className="mt-6 flex justify-end gap-2">
+          <button onClick={onClose} className="px-4 py-2 rounded-lg border border-[var(--border-line)]">Cancel</button>
+          <button onClick={save} disabled={saving} className="px-4 py-2 rounded-lg bg-[#FF5A1F] text-white font-semibold inline-flex items-center gap-2" data-testid="save-permissions">
+            {saving && <Loader2 size={14} className="animate-spin"/>} Save permissions
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

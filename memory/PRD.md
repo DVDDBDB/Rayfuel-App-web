@@ -36,6 +36,16 @@
 ## Test credentials
 See `/app/memory/test_credentials.md`.
 
+## Iteration 25 backlog (24 Feb 2026)
+- 🟡 **P1 backend** — `create_payment_checkout` uses client-supplied `origin_url` to build success/cancel/webhook URLs; validate against an allowlist derived from env config to prevent webhook redirection abuse.
+- 🟡 **P2 backend** — `_price_breakdown` returns 2-decimal precision (tax 53.82 / total 352.82) but the frontend renders integers (₹54 / ₹353); align UI decimals with the charged amount.
+- 🟡 **P2 backend** — Expose `usage.ai_used` and `usage.storage_mb` in `/api/entitlements` so Manage Subscription tiles stop rendering empty placeholders.
+- 🟡 **P2 backend** — Reject unknown keys in `PATCH /api/user/preferences` (Pydantic `extra="forbid"`), it currently returns `ok:true` for typos.
+- 🟡 **P2 backend** — `GET /api/rates/fuel` as super_admin still matches the global city_fuel_prices doc because `scope(super_admin) == {}`; add explicit `account_id` filter on the override lookup.
+- 🟡 **P3 backend** — Split `server.py` (~4774 lines) + `upgrade.py` (~783 lines) into per-domain routers (payments / rates / subscription / service).
+- 🟡 **P3 frontend** — Hunt down the `<span> inside <option>` React hydration warning (source not in source tree — likely a bundled dep or old asset).
+- 🟡 **P1 feature — "RayFuel Report Card"**: monthly background job that emails a per-tenant AI summary (efficiency, spend, wear) on the 1st.
+
 ## Prioritized backlog
 - P1: Split server.py into routers (auth / admin / refuels / receipts / reports)
 - P2: Pagination on `/admin/users` and `/admin/password-resets`
@@ -44,7 +54,21 @@ See `/app/memory/test_credentials.md`.
 - P3: (done) PWA + offline receipt capture with sync
 
 
-## Iteration 19 (26 Feb 2026) — Full tenant-isolation lockdown
+## Iteration 24 (24 Feb 2026) — V3 defect closure: Stripe, city sync, light theme, scraper
+- ✅ **Partial fuel-rate override MERGE fix** — `upgrade.py::rates_fuel` now layers the tenant override on top of the base city rate so `PUT /rates/fuel/override {city, petrol: 120}` no longer wipes Diesel/CNG for the tenant. Base is resolved from `city_fuel_prices` (global) → legacy `settings.fuel_prices` → empty.
+- ✅ **Per-city scraper hardened** — `_scrape_price` now (1) rejects a redirect away from the requested city slug (Bengaluru → country page), (2) uses `<td><a>City</a></td><td>&#x20b9;PRICE</td>` table extraction, (3) reads the `<title>` value for city-specific pages (Rs. 111.21/Ltr etc.), (4) validates 30-250 INR band, and (5) tries goodreturns aliases (Bengaluru→bangalore, Gurugram→gurgaon, Kochi→cochin). Delhi now 102.12/95.2/83.09, Mumbai 111.21/97.83/86.00 — no more cross-city 111.21 leakage.
+- ✅ **`sync_fuel_prices` no longer merges** the previous global settings doc into the response; only scraped keys are persisted per city with `estimated:false`, missing keys are simply absent instead of being carried over from another city.
+- ✅ **Per-fuel URL fallback list** — CNG now tries the city-specific slug first (`cng-price-in-{city}.html`) then falls back to the national multi-city table.
+- ✅ **Stripe Checkout (Emergent Flow B)** — `POST /api/payments/checkout` returns a `checkout_url` at `checkout.stripe.com/c/pay/cs_test_...`; `GET /api/subscription/order-preview?plan_id=pro&billing_cycle=monthly` returns base 299 / tax 53.82 / total 352.82; `GET /api/payments/status/{session_id}` activates the subscription on webhook success; free downgrade returns `activated:true` with no checkout URL. `STRIPE_API_KEY=sk_test_emergent` (Emergent-managed test mode) — never ask the user for a key.
+- ✅ **Plan branding fixed** — DB plans renamed from `FuelTrack Pro/Business` to `RayFuel Pro/Business`; Login page hero swapped from FUELTRACK to RAYFUEL wordmark and copy.
+- ✅ **Light theme contrast** — `Settings.jsx TabBtn` uses `var(--text-primary)` / `var(--text-secondary)` instead of hardcoded `text-white`; `FormInput` uses `var(--input-bg)` / `var(--input-border)` / `var(--input-fg)` so the Change-Password inputs render white-with-dark-text under Light appearance; `MobileAppPanel` and `CitySelector` migrated to CSS variables so they stop being dark blocks on a white page. Verified: `[data-testid="cp-current"]` reads `rgb(255,255,255)` bg / `rgb(15,15,15)` fg with `data-appearance="light"`.
+- ✅ **LockedFeature wired** — `Insights.jsx` renders `LockedFeature` for `ai_ask`, `ai_insights`, `ai_annual_summary`. Go-Pro links updated to `/profile?tab=subscription#manage-subscription` so the hash survives the `/settings → /profile` redirect.
+- ✅ **RBAC UI + backend** — `/rates/fuel/override` and `/subscription/request-upgrade` remain `require_admin`; the Settings tabs for Manage Subscription and Fuel & Energy are now hidden for non-admin roles (drivers no longer see the panels they can't use).
+- ✅ **Appearance no longer leaks on logout** — `AuthContext.logout()` calls `resetAppearance()` which strips the light-mode CSS vars so the next user starts from theme dark.
+- ✅ **LogService total auto-fill** — dirty-flag pattern (`totalDirty`) recomputes when labour/parts change until the user manually edits Total; entering Labour=1200 + Parts=3400 now writes Total=4600.
+- ✅ **Testing** — 37/37 across `test_iter18_v3.py` (20) and `test_iter19_stripe.py` (17) green; frontend flows verified end-to-end (light theme, LockedFeature, Stripe redirect, single-city sync, appearance-on-logout, LogService dirty flag).
+
+
 - ✅ Hardened every by-ID endpoint against cross-tenant IDOR:
   refuels/service-bills/service-logs/service-requests/documents/vehicles PUT/DELETE + related list/report queries now route through `scope(user, {...})`
 - ✅ MFA challenge (`mfa_pending`) tokens rejected by BOTH `get_current_user` and `get_user_from_token` (the query-param /files auth path)

@@ -55,11 +55,16 @@ export default function NewRefuel() {
           api.get("/vehicles"),
           api.get("/settings/fuel-prices"),
         ]);
-        setVehicles(v.data);
+        // Item 6: Refuel excludes pure-EV vehicles.
+        const list = (v.data || []).filter((x) => {
+          const pt = (x.powertrain || x.fuel_type || "").toLowerCase();
+          return pt !== "electric" && pt !== "ev";
+        });
+        setVehicles(list);
         setPrices(p.data.prices || {});
         setPriceCity(p.data.city || "Ahmedabad");
-        if (v.data[0]) {
-          const first = v.data[0];
+        if (list[0]) {
+          const first = list[0];
           const ft = single(first.fuel_type) ? first.fuel_type : "Petrol";
           setForm((f) => ({ ...f, vehicle_id: first.id, fuel_type: ft }));
         }

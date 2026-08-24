@@ -36,12 +36,22 @@ export function EntitlementsProvider({ children }) {
     [ent]
   );
 
+  const getLimit = useCallback(
+    (key, fallback = null) => {
+      if (!ent || !ent.plan) return fallback;
+      if (ent.plan.id === "super_admin") return Infinity;
+      const v = ent.plan[key];
+      return (v === undefined || v === null) ? fallback : v;
+    },
+    [ent]
+  );
+
   return (
-    <EntCtx.Provider value={{ ent, refresh, flag }}>{children}</EntCtx.Provider>
+    <EntCtx.Provider value={{ ent, refresh, flag, getLimit }}>{children}</EntCtx.Provider>
   );
 }
 
 export function useEntitlements() {
   const ctx = useContext(EntCtx);
-  return ctx || { ent: null, refresh: () => {}, flag: () => false };
+  return ctx || { ent: null, refresh: () => {}, flag: () => false, getLimit: () => null };
 }

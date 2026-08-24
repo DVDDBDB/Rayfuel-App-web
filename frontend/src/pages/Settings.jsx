@@ -10,11 +10,30 @@ import AccountPanel from "@/components/AccountPanel";
 import MembersPanel from "@/components/MembersPanel";
 import ThemeSwitcher from "@/components/ThemeSwitcher";
 import MobileAppPanel from "@/components/MobileAppPanel";
+import AppearancePanel from "@/components/AppearancePanel";
+import CitySelector from "@/components/CitySelector";
+import ManageSubscription from "@/components/ManageSubscription";
+import FuelEnergyRatesPanel from "@/components/FuelEnergyRatesPanel";
+import { Link, useSearchParams, useNavigate } from "react-router-dom";
+import { BookOpen, CreditCard, Zap as ZapIcon } from "lucide-react";
 
 export default function Settings() {
   const { user } = useAuth();
   const isAdmin = !!(user && user.is_admin);
-  const [tab, setTab] = useState("profile");
+  const [sp, setSp] = useSearchParams();
+  const initial = sp.get("tab") || "profile";
+  const [tab, setTab] = useState(initial);
+
+  useEffect(() => {
+    const t = sp.get("tab");
+    if (t && t !== tab) setTab(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sp]);
+
+  const changeTab = (t) => {
+    setTab(t);
+    setSp({ tab: t }, { replace: true });
+  };
 
   return (
     <div className="space-y-8">
@@ -27,27 +46,37 @@ export default function Settings() {
       </div>
 
       <div className="flex gap-1 border-b border-[#262626] overflow-x-auto">
-        <TabBtn active={tab === "profile"} onClick={() => setTab("profile")} testid="settings-tab-account">
+        <TabBtn active={tab === "profile"} onClick={() => changeTab("profile")} testid="settings-tab-profile">
           <Lock size={14} /> Profile
         </TabBtn>
-        <TabBtn active={tab === "theme"} onClick={() => setTab("theme")} testid="settings-tab-theme">
+        {isAdmin && (
+          <TabBtn active={tab === "subscription"} onClick={() => changeTab("subscription")} testid="settings-tab-subscription">
+            <CreditCard size={14} /> Manage Subscription
+          </TabBtn>
+        )}
+        {isAdmin && (
+          <TabBtn active={tab === "rates"} onClick={() => changeTab("rates")} testid="settings-tab-rates">
+            <ZapIcon size={14} /> Fuel &amp; Energy
+          </TabBtn>
+        )}
+        <TabBtn active={tab === "theme"} onClick={() => changeTab("theme")} testid="settings-tab-theme">
           <Palette size={14} /> Theme
         </TabBtn>
         {isAdmin && (
           <>
-            <TabBtn active={tab === "account"} onClick={() => setTab("account")} testid="settings-tab-account-info">
+            <TabBtn active={tab === "account"} onClick={() => changeTab("account")} testid="settings-tab-account-info">
               <Building2 size={14} /> Account
             </TabBtn>
-            <TabBtn active={tab === "members"} onClick={() => setTab("members")} testid="settings-tab-members">
+            <TabBtn active={tab === "members"} onClick={() => changeTab("members")} testid="settings-tab-members">
               <UsersRound size={14} /> Members
             </TabBtn>
-            <TabBtn active={tab === "users"} onClick={() => setTab("users")} testid="settings-tab-users">
+            <TabBtn active={tab === "users"} onClick={() => changeTab("users")} testid="settings-tab-users">
               <Users size={14} /> Users
             </TabBtn>
-            <TabBtn active={tab === "resets"} onClick={() => setTab("resets")} testid="settings-tab-resets">
+            <TabBtn active={tab === "resets"} onClick={() => changeTab("resets")} testid="settings-tab-resets">
               <KeyRound size={14} /> Password Resets
             </TabBtn>
-            <TabBtn active={tab === "prices"} onClick={() => setTab("prices")} testid="settings-tab-prices">
+            <TabBtn active={tab === "prices"} onClick={() => changeTab("prices")} testid="settings-tab-prices">
               <Fuel size={14} /> Fuel Prices
             </TabBtn>
           </>
@@ -55,6 +84,8 @@ export default function Settings() {
       </div>
 
       {tab === "profile" && <ProfilePanel />}
+      {tab === "subscription" && isAdmin && <ManageSubscription />}
+      {tab === "rates" && isAdmin && <FuelEnergyRatesPanel />}
       {tab === "theme" && <ThemeSwitcher />}
       {tab === "account" && isAdmin && <AccountPanel />}
       {tab === "members" && isAdmin && <MembersPanel />}
@@ -71,7 +102,9 @@ function TabBtn({ active, onClick, children, testid }) {
       onClick={onClick}
       data-testid={testid}
       className={`px-4 py-3 text-sm font-semibold inline-flex items-center gap-2 transition-colors duration-200 ${
-        active ? "text-white border-b-2 border-[#FF5A1F] -mb-px" : "text-[#A3A3A3] hover:text-white"
+        active
+          ? "text-[var(--text-primary)] border-b-2 border-[#FF5A1F] -mb-px"
+          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
       }`}
     >
       {children}
@@ -111,6 +144,19 @@ function ProfilePanel() {
         <div className="mt-4 inline-flex items-center gap-2 border border-[#FF5A1F]/40 bg-[#FF5A1F]/10 text-[#FF5A1F] px-2 py-1 text-xs font-bold uppercase tracking-wider">
           {user?.role}
         </div>
+        <div className="mt-5 pt-5 border-t border-[#262626] space-y-3">
+          <div>
+            <label className="ft-overline block mb-1">Default city</label>
+            <CitySelector value={user?.preferred_city} onChange={() => {}} testid="settings-city" />
+          </div>
+          <Link
+            to="/tutorial"
+            className="inline-flex items-center gap-2 text-sm text-[#FF5A1F] hover:text-white"
+            data-testid="settings-tutorial-link"
+          >
+            <BookOpen size={14} /> Open help centre
+          </Link>
+        </div>
       </div>
       <form onSubmit={submit} className="ft-card p-6 md:col-span-2 space-y-4" data-testid="change-password-form">
         <p className="ft-overline">CHANGE PASSWORD</p>
@@ -130,6 +176,9 @@ function ProfilePanel() {
       </form>
       <div className="md:col-span-3">
         <PushNotificationsPanel />
+      </div>
+      <div className="md:col-span-3">
+        <AppearancePanel />
       </div>
       <div className="md:col-span-3">
         <MobileAppPanel />
@@ -662,7 +711,7 @@ function FormInput({ label, value, onChange, type = "text", required, placeholde
         value={value}
         placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full bg-[#0A0A0A] border border-[#262626] px-4 py-3 font-mono text-white focus:outline-none focus:border-[#FF5A1F] transition-colors duration-200"
+        className="w-full bg-[var(--input-bg,var(--bg-elevated))] border border-[var(--input-border,var(--border-line))] px-4 py-3 font-mono text-[var(--input-fg,var(--text-primary))] focus:outline-none focus:border-[#FF5A1F] transition-colors duration-200"
         data-testid={testid}
       />
     </div>

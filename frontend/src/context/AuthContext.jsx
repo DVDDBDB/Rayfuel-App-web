@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, useCallback } from "react";
 import { api, formatApiError } from "@/lib/api";
+import { applyAppearance, resetAppearance } from "@/lib/appearance";
 
 const AuthCtx = createContext(null);
 
@@ -16,6 +17,8 @@ export function AuthProvider({ children }) {
     try {
       const { data } = await api.get("/auth/me");
       setUser(data);
+      // Item 10: apply saved appearance globally (light overrides ThemeContext)
+      applyAppearance(data.appearance_theme || "dark", data.appearance_font || "Manrope");
     } catch {
       localStorage.removeItem("ft_token");
       setUser(false);
@@ -71,11 +74,28 @@ export function AuthProvider({ children }) {
       /* ignore */
     }
     localStorage.removeItem("ft_token");
+    resetAppearance();
     setUser(false);
   };
 
+  const refreshMe = useCallback(async () => {
+    try {
+      const { data } = await api.get("/auth/me");
+      setUser(data);
+      return data;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const hasPerm = useCallback((perm) => {
+    if (!user || user === false) return false;
+    if (user.is_super_admin || user.is_admin) return true;
+    return Array.isArray(user.permissions) && user.permissions.includes(perm);
+  }, [user]);
+
   return (
-    <AuthCtx.Provider value={{ user, login, mfaVerify, register, signup, acceptInvite, logout, formatApiError }}>
+    <AuthCtx.Provider value={{ user, login, mfaVerify, register, signup, acceptInvite, logout, formatApiError, refreshMe, hasPerm }}>
       {children}
     </AuthCtx.Provider>
   );

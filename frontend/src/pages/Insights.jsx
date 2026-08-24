@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, formatApiError } from "@/lib/api";
 import AskRayFuel from "@/components/AskRayFuel";
 import GreenKmSavedCard from "@/components/GreenKmSavedCard";
+import LockedFeature from "@/components/LockedFeature";
 import { useEntitlements } from "@/context/EntitlementsContext";
 import { Sparkles, Loader2, AlertTriangle, RefreshCcw, Calendar, Wrench, Gauge, Copy, Activity, Lock } from "lucide-react";
 import { toast } from "sonner";
@@ -75,7 +76,7 @@ export default function Insights() {
       {canAsk ? (
         <AskRayFuel />
       ) : (
-        <LockedCard title="Ask RayFuel" hint="Upgrade to enable natural-language questions grounded in your fleet." />
+        <LockedFeature flag="ai_ask" title="Ask RayFuel" note="Upgrade to enable natural-language questions grounded in your fleet." />
       )}
 
       {/* Vehicle picker */}
@@ -114,7 +115,7 @@ export default function Insights() {
         </div>
       )}
       {!canInsights && !insights && (
-        <LockedCard title="AI Insights" hint="Upgrade to enable duplicate-refuel, wear + anomaly detection with plain-english explanations." />
+        <LockedFeature flag="ai_insights" title="AI Insights" note="Upgrade to enable duplicate-refuel, wear + anomaly detection with plain-english explanations." />
       )}
       {insights && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -201,8 +202,8 @@ export default function Insights() {
           </button>
         </div>
         {!canAnnual ? (
-          <div className="p-5 text-sm text-[color:var(--text-tertiary,#737373)] flex items-center gap-2">
-            <Lock size={14} /> Available on the Pro plan.
+          <div className="p-5">
+            <LockedFeature flag="ai_annual_summary" title="Annual summary" note="Available on the Pro plan — an AI-written recap of your year." />
           </div>
         ) : annual ? (
           <div className="p-5 text-sm text-[color:var(--text-secondary,#A3A3A3)] whitespace-pre-wrap leading-relaxed" data-testid="annual-summary-body">
@@ -217,18 +218,6 @@ export default function Insights() {
 
       {/* Green km saved */}
       <GreenKmSavedCard />
-    </div>
-  );
-}
-
-function LockedCard({ title, hint }) {
-  return (
-    <div className="border border-dashed border-[color:var(--border-line,#262626)] bg-[color:var(--bg-surface,#121212)] p-5 flex items-start gap-3" data-testid={`locked-${title.toLowerCase().replace(/\s+/g, "-")}`}>
-      <Lock size={18} className="text-[color:var(--accent,#FF5A1F)] mt-0.5" />
-      <div>
-        <div className="font-display text-lg font-black tracking-tight">{title}</div>
-        <div className="text-sm text-[color:var(--text-secondary,#A3A3A3)]">{hint}</div>
-      </div>
     </div>
   );
 }

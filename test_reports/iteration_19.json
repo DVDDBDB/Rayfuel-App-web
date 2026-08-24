@@ -1,0 +1,85 @@
+{
+  "summary": "Iteration 19 validation of the 7 open iteration-18 defects + the new Stripe checkout / single-city sync work. Backend: re-ran the full 20-test TestIter18V3 suite (20/20 PASS — partial-override merge, driver RBAC on rates + upgrade-request, and per-city scraper values are all now correct) and added /app/backend/tests/test_iter19_stripe.py (17 new tests, 17/17 PASS) covering order-preview pricing (pro monthly base 299 / tax 53.82 / total 352.82, annual discount, free_downgrade flag, 404/400/401 paths), POST /payments/checkout (returns https://checkout.stripe.com/... + session_id, payments/status pending, 404 bad plan, 403 for driver, 401 unauthenticated, free downgrade -> activated:true with no checkout_url), RBAC (driver 403 on override + request-upgrade, admin 200 on both) and the partial-override merge + per-city scraper plausibility (Delhi 102.12/95.20/83.09, Mumbai 111.21/97.83/86.00 — distinct per city, distinct per fuel, all inside 30-250 INR). Frontend: light-theme switch works and the active Settings tab label is now readable (rgb(15,15,15) on white), LockedFeature is wired into /insights (locked-feature-ai_insights + locked-feature-ai_annual_summary, Go Pro -> /profile?tab=subscription#manage-subscription with the subscription panel open), Stripe redirect flow works end-to-end (Choose RayFuel Pro -> /subscription/checkout?plan_id=pro&billing_cycle=monthly, order summary 299/54/353, Proceed to payment -> window navigates to checkout.stripe.com/c/pay/cs_test_...), single-city sync propagates (header city Mumbai->Delhi refetches the Fuel & Energy panel to Delhi rates 102.12/95.2/83.09 and /log/service shows Delhi), appearance no longer leaks on logout (admin Light -> logout -> driver1 login renders dark), and the LogService total autofill dirty-flag fix is confirmed (1200 -> 4600 on parts change, manual 5000 sticks). One requested item still FAILS: the Change-Password inputs are still black boxes in light theme.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PATCH /api/user/preferences", "issue": "Unknown/misspelled keys are silently accepted with 200 and an empty update (e.g. {\"default_city\":\"Mumbai\"} returns ok:true but nothing is stored — the real key is preferred_city). Should 422 on unknown keys or echo only-known-keys with a warning."},
+      {"endpoint": "GET /api/entitlements", "issue": "Still no usage.ai_used / usage.storage_mb, so the Manage Subscription tiles render '0 / —' and '— / — MB' (carried over from iteration 18)."},
+      {"endpoint": "GET /api/rates/fuel (super_admin)", "issue": "Carried over from iteration 18: scope(super_admin) == {} so the tenant-override lookup can match the global city_fuel_prices doc (custom:true on a non-custom rate). Not re-verified this round."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "Settings > ProfilePanel FormInput (Change Password)",
+        "issue": "NOT FIXED. Settings.jsx FormInput (line ~710) hardcodes className 'bg-[#0A0A0A] ... text-white'. In Light theme the three Change-Password inputs render as solid black rectangles with white text on the white card (computed backgroundColor rgb(10,10,10) while the card is rgb(255,255,255)). The shared .input helper is already var-driven — FormInput must use var(--input-bg)/var(--input-fg) or the .input class.",
+        "selector": "[data-testid=\"cp-current\"], [data-testid=\"cp-new\"], [data-testid=\"cp-confirm\"]",
+        "priority": "HIGH"
+      },
+      {
+        "component": "Settings tabs visible to non-admins",
+        "issue": "A driver (is_admin=false) still sees the 'Manage Subscription' and 'Fuel & Energy' tabs with the plan buttons and the editable rate inputs + Save button. The backend now correctly 403s (toast 'Admin access required'), but the controls should be hidden/disabled for non-admins instead of failing after the click.",
+        "selector": "[data-testid=\"manage-subscription\"], [data-testid=\"save-rates-btn\"]",
+        "priority": "MEDIUM"
+      },
+      {
+        "component": "Global (React console)",
+        "issue": "Still present on every page load: 'In HTML, <span> cannot be a child of <option>. This will cause a hydration error.' Noise that hides real errors.",
+        "selector": "select option",
+        "priority": "LOW"
+      },
+      {
+        "component": "Light theme — Android App / Mobile panel",
+        "issue": "The 'ANDROID APP' card keeps its hardcoded dark background (#0A0A0A) in Light theme, so it is a black block inside an otherwise white page. Same class of bug as FormInput.",
+        "selector": "[data-testid=\"mobile-app-panel\"]",
+        "priority": "LOW"
+      }
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {
+        "screen": "/profile (light theme)",
+        "issues": [
+          "Change-Password inputs black-on-white (see ui_bugs, high).",
+          "Top navigation bar stays dark while the page body is light — looks unintentional next to the fully-light cards."
+        ]
+      },
+      {
+        "screen": "/profile?tab=subscription",
+        "issues": [
+          "'AI USAGE 0 / —' and 'STORAGE — / — MB' tiles still render empty placeholders (backend minor).",
+          "VEHICLES tile shows 6 / 1 in red for the Free plan — correct but no inline explanation/CTA on the tile itself."
+        ]
+      }
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter19_stripe.py",
+    "/app/backend/tests/test_iter18_v3.py",
+    "/app/test_reports/pytest/iter19.xml",
+    "/app/test_reports/pytest/iter19_iter18suite.xml"
+  ],
+  "action_items": [
+    "Fix Settings.jsx FormInput to use CSS variables (var(--input-bg)/var(--input-border)/var(--input-fg)) or the shared .input class so the Change-Password fields are white-with-dark-text in Light theme — this is the only requested item still failing.",
+    "Hide the Manage Subscription tab/plan buttons and make the Fuel & Energy rate editor read-only for non-admin members (backend already 403s).",
+    "Move the remaining hardcoded dark backgrounds (Mobile/Android app card, header bar) onto theme variables.",
+    "Reject unknown keys in PATCH /api/user/preferences (422) instead of returning 200 with no change.",
+    "Expose usage.ai_used and usage.storage_mb in /api/entitlements or drop those two tiles.",
+    "Remove the <span> inside <option> that triggers the React hydration error on every page."
+  ],
+  "critical_code_review_comments": [
+    "Settings.jsx line ~710: FormInput hardcodes bg-[#0A0A0A] text-white — the only reason light-theme contrast is still broken. Every other panel already uses var(--...).",
+    "server.py create_payment_checkout uses data.origin_url from the client to build success_url/cancel_url AND the Stripe webhook_url. An attacker-supplied origin_url would point the webhook/redirects at a foreign host — validate origin_url against an allowlist derived from env config.",
+    "_price_breakdown() rounds tax with round(price*tax_pct/100, 2) and the frontend renders ₹54/₹353 (integer) while the API returns 53.82/352.82 — the amount actually charged by Stripe (352.82) differs from what the UI shows; render 2 decimals to avoid disputes.",
+    "server.py is ~4774 lines and upgrade.py ~783 — still over the 700-line guideline; split payments/rates/subscription into routers.",
+    "PATCH /api/user/preferences accepts arbitrary keys and returns ok:true — add a Pydantic model with extra='forbid'."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter19_stripe.py", "/app/test_reports/iteration_19.json"],
+  "success_rate": {"backend": "100% (37/37: 20 iter18 regression + 17 new iter19)", "frontend": "90% (9/10 requested items pass; light-theme Change-Password inputs still black)"},
+  "seed_data_creation": "3 Stripe test checkout sessions created in payment_transactions (status initiated, cs_test_*, never paid). One /payments/checkout call with plan_id=free re-activated the Default Account on the Free plan (it was already Free — no plan change). Fuel-rate overrides for Ahmedabad/Pune created and deleted in teardown. Global city_fuel_prices refreshed for Delhi + Mumbai via one sync-cities call. Admin preferences restored to preferred_city=Mumbai / appearance_theme=dark; driver1 appearance_theme reset to dark (it had been left at 'light' by the iteration-18 leak).",
+  "should_call_test_agent_after_fix": false,
+  "should_main_agent_self_test": true,
+  "test_credentials": "/app/memory/test_credentials.md — all 4 accounts valid (admin@fueltrack.app/admin123, superadmin@fueltrack.app/super123, rakesh@test.com/pass1234, driver1@test.com/driverpw123)",
+  "context_for_next_testing_agent": "Run `pytest /app/backend/tests/test_iter18_v3.py /app/backend/tests/test_iter19_stripe.py -v` (pytest.ini already runs xdist loadscope; do NOT pass -n). Both suites were fully green on 2026-08-24. Stripe test-mode checkout works with STRIPE_API_KEY=sk_test_emergent; each /payments/checkout call inserts a payment_transactions row — avoid spamming it. sync-cities makes 3 outbound HTTP calls per city, pass at most 2 cities. Default Account is Free with vehicles 6/1 over limit, so POST /vehicles 402 is expected (pre-existing, not a regression) — insert vehicles directly in mongo if needed. Frontend testids used: login-email-input/login-password-input/login-submit-button, logout-button, settings-tab-profile/subscription/rates/theme, theme-light-btn/theme-dark-btn, cp-current/cp-new/cp-confirm, header-city, city-search-input, city-option-<slug>, fuel-energy-panel, rate-petrol/diesel/cng, save-rates-btn, manage-subscription, locked-feature-<flag>, go-pro-<flag>, subscription-checkout-page, order-summary, cycle-monthly/annual, proceed-to-payment-btn, log-service-labour/parts/total. Remaining open frontend defect: Settings.jsx FormInput hardcoded dark background in Light theme.",
+  "rca_of_the_issue": "Light-theme Change-Password contrast: pages/Settings.jsx FormInput hardcodes Tailwind classes bg-[#0A0A0A] and text-white instead of the theme variables used by the .input helper in index.css, so :root[data-appearance='light'] cannot override them — computed style stays rgb(10,10,10)/white on a rgb(255,255,255) card. The active-tab half of the iteration-18 report is fixed (TabBtn now uses var(--text-primary)). Non-admin visibility: Settings renders the subscription/rates tabs unconditionally and only gates the admin-only tabs behind isAdmin, so drivers reach admin panels and only discover the restriction from the 403 toast."
+}

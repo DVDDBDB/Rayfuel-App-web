@@ -1,0 +1,22 @@
+{
+  "_meta": {
+    "note": "Average public EV charging tariffs (INR/kWh) across major operators in India. Prices vary by location, charger type (AC/DC), and time-of-day. Always confirm from the app before charging.",
+    "source": "Operator published tariffs / press releases",
+    "currency": "INR/kWh",
+    "effective_date": "2025-04-01"
+  },
+  "operators": [
+    {"key":"tata_power","name":"Tata Power EZ Charge","ac_kwh":15.00,"dc_kwh":22.00,"note":"Varies by state & time"},
+    {"key":"ather_grid","name":"Ather Grid","ac_kwh":18.00,"dc_kwh":22.00,"note":"Free for Ather owners in some cities"},
+    {"key":"statiq","name":"Statiq","ac_kwh":14.00,"dc_kwh":22.00,"note":""},
+    {"key":"chargezone","name":"ChargeZone","ac_kwh":15.00,"dc_kwh":23.00,"note":""},
+    {"key":"zeon","name":"Zeon Charging","ac_kwh":13.00,"dc_kwh":20.00,"note":""},
+    {"key":"eesl","name":"EESL / Charge India","ac_kwh":11.00,"dc_kwh":17.00,"note":"Government-owned"},
+    {"key":"relux","name":"Relux Electric","ac_kwh":14.00,"dc_kwh":21.00,"note":""},
+    {"key":"jio_bp","name":"Jio-bp Pulse","ac_kwh":14.00,"dc_kwh":20.00,"note":""},
+    {"key":"shell_recharge","name":"Shell Recharge","ac_kwh":17.00,"dc_kwh":23.00,"note":""},
+    {"key":"bpcl","name":"BPCL Fast Charge","ac_kwh":13.50,"dc_kwh":19.00,"note":""},
+    {"key":"iocl","name":"IndianOil e-Drive","ac_kwh":13.50,"dc_kwh":19.00,"note":""},
+    {"key":"hp","name":"HP My Charge","ac_kwh":14.00,"dc_kwh":20.00,"note":""}
+  ]
+}

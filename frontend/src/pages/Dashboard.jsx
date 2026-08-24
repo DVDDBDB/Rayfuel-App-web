@@ -1,403 +1,309 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { api } from "@/lib/api";
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate, Link } from "react-router-dom";
 import {
-  LineChart, Line, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid,
-} from "recharts";
-import { ArrowUpRight, Fuel, TrendingDown, TrendingUp, Car, Plus, AlertTriangle, Sparkles, Award, MapPin, Wrench } from "lucide-react";
-import InsuranceExpiringCard from "@/components/InsuranceExpiringCard";
-import GreenKmSavedCard from "@/components/GreenKmSavedCard";
-import AskRayFuel from "@/components/AskRayFuel";
+  Plus, Fuel, Zap, Wrench, Sparkles, IndianRupee, Gauge, HeartPulse,
+  ClipboardList, AlertTriangle, ChevronRight, MessageSquare, ShieldCheck, Car,
+} from "lucide-react";
+import { api } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
 import { useEntitlements } from "@/context/EntitlementsContext";
+import ProCTA from "@/components/ProCTA";
 
-const INR = (n) => `₹${(n ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+const fmt = (n) => new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(n || 0);
 
 export default function Dashboard() {
+  const nav = useNavigate();
+  const { user, hasPerm } = useAuth();
   const { flag } = useEntitlements();
-  const [summary, setSummary] = useState(null);
-  const [recent, setRecent] = useState([]);
+  const [roll, setRoll] = useState(null);
   const [vehicles, setVehicles] = useState([]);
-  const [recap, setRecap] = useState(null);
-  const [reminders, setReminders] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [vehicleId, setVehicleId] = useState("");
+  const [alerts, setAlerts] = useState([]);
 
   useEffect(() => {
     (async () => {
       try {
-        const [s, r, v, w, rm] = await Promise.all([
-          api.get("/reports/summary"),
-          api.get("/refuels", { params: { limit: 6 } }),
+        const [rr, vv] = await Promise.all([
+          api.get(`/dashboard/roll-up${vehicleId ? `?vehicle_id=${vehicleId}` : ""}`),
           api.get("/vehicles"),
-          api.get("/reports/weekly-recap"),
-          api.get("/reports/service-reminders"),
         ]);
-        setSummary(s.data);
-        setRecent(r.data);
-        setVehicles(v.data);
-        setRecap(w.data);
-        setReminders(rm.data || []);
-      } finally {
-        setLoading(false);
-      }
+        setRoll(rr.data);
+        // Filter to assigned vehicles for non-admin drivers
+        const assigned = user?.assigned_vehicle_ids || [];
+        const list = (user?.is_admin || assigned.length === 0)
+          ? vv.data
+          : vv.data.filter((v) => assigned.includes(v.id));
+        setVehicles(list);
+      } catch { /* silent */ }
     })();
-  }, []);
+  }, [vehicleId, user]);
 
-  const t = summary?.totals || {};
+  useEffect(() => {
+    // AI alerts (best-effort)
+    if (!vehicles.length || !hasPerm("view_health")) return;
+    const vid = vehicleId || vehicles[0]?.id;
+    if (!vid || !flag("ai_insights")) return;
+    api.get(`/ai/insights/${vid}`)
+      .then((r) => {
+        const d = r.data || {};
+        const a = [];
+        if (d.mileage_anomalies?.length) a.push({ level: "warn", text: `${d.mileage_anomalies.length} mileage anomaly detected` });
+        if (d.repeated_repairs?.length)   a.push({ level: "warn", text: `Repeated repairs: ${d.repeated_repairs[0]?.title || "review timeline"}` });
+        if (d.premature_wear?.length)     a.push({ level: "danger", text: `Premature wear on ${d.premature_wear[0]?.component || "a component"}` });
+        setAlerts(a.slice(0, 3));
+      })
+      .catch(() => setAlerts([]));
+  }, [vehicleId, vehicles, hasPerm, flag]);
+
+  // Non-admin who can only log data → put "+ Log" front-and-centre (Item 2)
+  const canOnlyLog = !user?.is_admin
+    && (hasPerm("add_fuel") || hasPerm("add_charging") || hasPerm("log_service") || hasPerm("log_repair") || hasPerm("upload_invoice"))
+    && !hasPerm("view_expenses");
+
+  const spend = roll?.month_spend || { total: 0, fuel: 0, charging: 0, service: 0, repair: 0 };
+  const health = roll?.vehicle_health?.score || null;
+
+  const monthLabel = useMemo(() => {
+    if (!roll?.period?.start) return "This month";
+    return new Date(roll.period.start).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+  }, [roll]);
 
   return (
-    <div className="space-y-8">
-      <div className="flex items-end justify-between gap-4 flex-wrap">
+    <div className="space-y-6" data-testid="dashboard-page">
+      {/* Header — city + vehicle + upgrade */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="ft-overline mb-2">FLEET COMMAND</p>
-          <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-black tracking-tighter leading-none">
-            Dashboard
+          <p className="ft-overline">RAYFUEL · {monthLabel.toUpperCase()}</p>
+          <h1 className="font-display text-4xl sm:text-5xl font-black tracking-tighter leading-none">
+            Hello{user?.name ? `, ${user.name.split(" ")[0]}` : ""}.
           </h1>
-          <p className="mt-3 text-[#A3A3A3] max-w-lg">
-            Real-time telemetry across every vehicle you refuel — spend, mileage, and the outliers to fix.
-          </p>
         </div>
-        <div className="flex gap-2 flex-wrap">
-          <Link to="/reports" className="hidden sm:inline-flex items-center gap-2 border border-[color:var(--border-line,#262626)] px-3 py-2 text-xs font-bold uppercase tracking-wider text-[color:var(--text-secondary,#A3A3A3)] hover:text-white transition-colors" data-testid="dashboard-view-reports">
-            <TrendingUp size={12} /> View Reports
-          </Link>
-          <Link to="/insights" className="hidden sm:inline-flex items-center gap-2 border border-[color:var(--border-line,#262626)] px-3 py-2 text-xs font-bold uppercase tracking-wider text-[color:var(--text-secondary,#A3A3A3)] hover:text-white transition-colors" data-testid="dashboard-view-insights">
-            <Sparkles size={12} /> Insights
-          </Link>
-          <Link
-            to="/add"
-            className="px-5 py-3 font-bold inline-flex items-center gap-2 transition-colors duration-200"
-            style={{ background: "var(--accent, #FF5A1F)", color: "var(--accent-fg, #000)" }}
-            data-testid="dashboard-add-log"
+        <div className="flex items-center gap-2">
+          <select
+            data-testid="dashboard-vehicle-select"
+            value={vehicleId}
+            onChange={(e) => setVehicleId(e.target.value)}
+            className="px-3 py-2 rounded-lg border border-[var(--border-line)] bg-[var(--bg-surface)] text-sm"
           >
-            <Plus size={16} /> Log
-          </Link>
+            <option value="">All vehicles ({vehicles.length})</option>
+            {vehicles.map((v) => <option key={v.id} value={v.id}>{v.number}</option>)}
+          </select>
+          <ProCTA testid="dashboard-upgrade-cta" />
         </div>
       </div>
 
-      {/* Bento grid */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 sm:gap-6">
-        <StatCard label="SPENT TODAY" value={INR(t.day?.amount)} sub={`${t.day?.count ?? 0} refuels`} icon={<Fuel size={16} />} testid="stat-today" />
-        <StatCard label="LAST 7 DAYS" value={INR(t.week?.amount)} sub={`${(t.week?.litres ?? 0).toFixed(1)} L`} icon={<TrendingUp size={16} />} testid="stat-week" />
-        <StatCard label="LAST 30 DAYS" value={INR(t.month?.amount)} sub={`${t.month?.count ?? 0} refuels`} icon={<ArrowUpRight size={16} />} testid="stat-month" />
-        <StatCard label="THIS YEAR" value={INR(t.year?.amount)} sub={`${(t.year?.litres ?? 0).toFixed(1)} L · ${t.year?.count ?? 0} fills`} icon={<TrendingUp size={16} />} testid="stat-year" />
-        <StatCard label="VEHICLES" value={vehicles.length} sub={vehicles.length === 0 ? "Add one to begin" : "Under tracking"} icon={<Car size={16} />} testid="stat-vehicles" />
+      {canOnlyLog ? (
+        <DriverPrimaryLog />
+      ) : (
+        <>
+          {/* Central primary + Log button */}
+          <PrimaryLogRow />
 
-        {/* Spend trend */}
-        <div className="ft-card p-6 md:col-span-3 lg:col-span-4 row-span-2" data-testid="chart-spend-trend">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <p className="ft-overline">SPEND TREND · 30D</p>
-              <h3 className="font-display text-2xl font-bold tracking-tight mt-1">Daily fuel outflow</h3>
+          {/* Stat tiles */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <Tile
+              testid="tile-spend"
+              icon={IndianRupee} label="This month's spend"
+              value={`₹${fmt(spend.total)}`}
+              hint={`${vehicles.length} vehicle${vehicles.length === 1 ? "" : "s"} · ${fmt(roll?.month_km || 0)} km`}
+            />
+            <Tile
+              testid="tile-costkm"
+              icon={Gauge} label="Cost per km"
+              value={roll?.cost_per_km ? `₹${roll.cost_per_km}` : "—"}
+              hint="All spends ÷ km driven"
+            />
+            <Tile
+              testid="tile-health"
+              icon={HeartPulse} label="Vehicle health"
+              value={health != null ? `${health}/100` : "—"}
+              hint={health != null ? "Rolling AI score" : "Add records to unlock"}
+            />
+            <Tile
+              testid="tile-nextservice"
+              icon={Wrench} label="Next service"
+              value={roll?.next_service ? `${fmt(roll.next_service.km_left)} km` : "—"}
+              hint={roll?.next_service?.vehicle_number || "—"}
+              intent={roll?.next_service?.overdue ? "danger" : "default"}
+            />
+          </div>
+
+          {/* AI alerts */}
+          {alerts.length > 0 && (
+            <div className="rounded-xl border border-yellow-500/30 bg-yellow-500/5 p-4" data-testid="dashboard-ai-alerts">
+              <div className="ft-overline text-yellow-500 mb-2">AI ALERTS</div>
+              <ul className="space-y-2 text-sm">
+                {alerts.map((a, i) => (
+                  <li key={i} className="flex items-start gap-2">
+                    <AlertTriangle size={14} className={a.level === "danger" ? "text-red-400 mt-0.5" : "text-yellow-400 mt-0.5"} />
+                    <span>{a.text}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {/* Expense split */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <ExpenseCard label="Fuel + Charging" icon={Fuel} amount={spend.fuel + spend.charging} tone="orange" testid="expense-fuel" />
+            <ExpenseCard label="Service"          icon={Wrench} amount={spend.service} tone="amber" testid="expense-service" />
+            <ExpenseCard label="Repair"           icon={ShieldCheck} amount={spend.repair} tone="red" testid="expense-repair" />
+          </div>
+
+          {/* Recent timeline + Ask RayFuel */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="md:col-span-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-surface)] p-5" data-testid="dashboard-timeline">
+              <div className="flex items-center justify-between mb-3">
+                <div>
+                  <p className="ft-overline">RECENT TIMELINE</p>
+                  <h3 className="font-display text-xl font-bold">Last 10 events</h3>
+                </div>
+                <Link to="/insights" className="text-xs text-[#FF5A1F] hover:underline inline-flex items-center gap-1">
+                  All insights <ChevronRight size={12} />
+                </Link>
+              </div>
+              {(!roll?.recent_events || roll.recent_events.length === 0) ? (
+                <p className="text-sm text-[var(--text-muted)]">No activity yet this month. Tap + Log to add your first refuel.</p>
+              ) : (
+                <ul className="divide-y divide-[var(--border-line)]">
+                  {roll.recent_events.map((e, i) => (
+                    <li key={i} className="py-2.5 flex items-center gap-3 text-sm">
+                      <EventIcon kind={e.kind} />
+                      <div className="flex-1 min-w-0">
+                        <p className="truncate">{e.note || e.kind}</p>
+                        <p className="text-xs text-[var(--text-muted)]">
+                          {new Date(e.at).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}
+                        </p>
+                      </div>
+                      <p className="font-mono text-sm">₹{fmt(e.amount)}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div className="rounded-xl border border-[var(--border-line)] bg-[var(--bg-surface)] p-5" data-testid="dashboard-ask">
+              <p className="ft-overline">ASK RAYFUEL</p>
+              <h3 className="font-display text-xl font-bold">Instant answers</h3>
+              <p className="mt-2 text-sm text-[var(--text-muted)]">
+                Voice or text — grounded in your data. Every answer cites the records used.
+              </p>
+              <button
+                onClick={() => nav("/insights")}
+                data-testid="dashboard-ask-btn"
+                className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#FF5A1F] hover:bg-[#E64A0F] text-white text-sm font-semibold"
+              >
+                <MessageSquare size={14} /> Open Ask RayFuel
+              </button>
+              <p className="mt-3 text-xs text-[var(--text-muted)] flex items-center gap-1"><Sparkles size={10}/> Try: "Why did my Health Score change?"</p>
             </div>
           </div>
-          <div className="h-64">
-            {summary?.daily_spend?.length ? (
-              <ResponsiveContainer>
-                <LineChart data={summary.daily_spend} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
-                  <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
-                  <XAxis dataKey="date" stroke="#737373" fontSize={11} tickLine={false} axisLine={false} />
-                  <YAxis stroke="#737373" fontSize={11} tickLine={false} axisLine={false} tickFormatter={(v) => `₹${v}`} />
-                  <Tooltip
-                    contentStyle={{ background: "#121212", border: "1px solid #262626", borderRadius: 0, color: "#F5F5F5" }}
-                    formatter={(v) => INR(v)}
-                    labelStyle={{ color: "#A3A3A3", fontSize: 12 }}
-                  />
-                  <Line type="monotone" dataKey="amount" stroke="#FF5A1F" strokeWidth={2} dot={{ r: 3, fill: "#FF5A1F" }} />
-                </LineChart>
-              </ResponsiveContainer>
-            ) : (
-              <EmptyChart />
-            )}
-          </div>
-        </div>
-
-        {/* Worst / Best */}
-        <WorstCard vehicle={summary?.worst_vehicle} />
-        <BestCard vehicle={summary?.best_vehicle} />
-      </div>
-
-      {/* Weekly recap */}
-      {recap && !recap.empty && <WeeklyRecap recap={recap} />}
-
-      {/* Insurance expiring alerts (renders only if any policy is <= 30 days) */}
-      <InsuranceExpiringCard />
-
-      {/* Green km saved — EV impact widget */}
-      {flag("green_km_saved") && <GreenKmSavedCard />}
-
-      {/* Ask RayFuel quick chat */}
-      {flag("ai_ask") && <AskRayFuel />}
-
-      {/* Service reminders */}
-      {reminders.filter((r) => r.status !== "ok").length > 0 && (
-        <ServiceReminders reminders={reminders} />
-      )}
-
-      {/* Recent Refuels */}
-      <div className="ft-card p-6">
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <p className="ft-overline">EVENT LOG</p>
-            <h3 className="font-display text-2xl font-bold tracking-tight mt-1">Recent Refuels</h3>
-          </div>
-          <Link to="/refuels" className="text-[#FF5A1F] text-sm font-semibold hover:underline inline-flex items-center gap-1" data-testid="link-all-refuels">
-            View all <ArrowUpRight size={14} />
-          </Link>
-        </div>
-        {recent.length === 0 ? (
-          <EmptyState loading={loading} />
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead>
-                <tr className="text-[#737373]">
-                  <th className="text-left py-3 px-2 text-xs uppercase tracking-wider font-bold border-b border-[#262626]">Date</th>
-                  <th className="text-left py-3 px-2 text-xs uppercase tracking-wider font-bold border-b border-[#262626]">Vehicle</th>
-                  <th className="text-right py-3 px-2 text-xs uppercase tracking-wider font-bold border-b border-[#262626]">Litres</th>
-                  <th className="text-right py-3 px-2 text-xs uppercase tracking-wider font-bold border-b border-[#262626]">Rate</th>
-                  <th className="text-right py-3 px-2 text-xs uppercase tracking-wider font-bold border-b border-[#262626]">Amount</th>
-                  <th className="text-right py-3 px-2 text-xs uppercase tracking-wider font-bold border-b border-[#262626]">Mileage</th>
-                </tr>
-              </thead>
-              <tbody className="font-mono text-sm">
-                {recent.map((r) => {
-                  const veh = vehicles.find((v) => v.id === r.vehicle_id);
-                  return (
-                    <tr key={r.id} className="border-b border-[#262626] hover:bg-[#1A1A1A] transition-colors duration-150" data-testid={`recent-refuel-${r.id}`}>
-                      <td className="py-3 px-2 text-[#A3A3A3]">{(r.refuelled_at || "").slice(0, 10)}</td>
-                      <td className="py-3 px-2">
-                        {veh ? (
-                          <Link to={`/vehicles/${veh.id}`} className="text-white hover:text-[#FF5A1F] transition-colors duration-200">
-                            {veh.number} · <span className="text-[#A3A3A3]">{veh.name}</span>
-                          </Link>
-                        ) : (
-                          r.vehicle_id.slice(0, 8)
-                        )}
-                      </td>
-                      <td className="py-3 px-2 text-right">{r.litres?.toFixed(2)}</td>
-                      <td className="py-3 px-2 text-right">₹{r.rate?.toFixed(2)}</td>
-                      <td className="py-3 px-2 text-right text-white">₹{r.amount?.toFixed(0)}</td>
-                      <td className="py-3 px-2 text-right">{r.mileage ? `${r.mileage} km/l` : <span className="text-[#737373]">—</span>}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function StatCard({ label, value, sub, icon, testid }) {
-  return (
-    <div className="ft-card p-6 ft-fade-up" data-testid={testid}>
-      <div className="flex items-center justify-between text-[#737373]">
-        <span className="ft-overline">{label}</span>
-        <span className="text-[#FF5A1F]">{icon}</span>
-      </div>
-      <div className="ft-metric mt-4">{value}</div>
-      <div className="mt-2 text-xs text-[#737373]">{sub}</div>
-    </div>
-  );
-}
-
-function WorstCard({ vehicle }) {
-  const inner = (
-    <>
-      <div className="flex items-center justify-between">
-        <span className="ft-overline text-[#EF4444]">WORST MILEAGE</span>
-        <AlertTriangle size={16} className="text-[#EF4444]" />
-      </div>
-      {vehicle ? (
-        <>
-          <div className="font-display text-2xl font-bold tracking-tight mt-4">{vehicle.number}</div>
-          <div className="text-[#A3A3A3] text-sm">{vehicle.name}</div>
-          <div className="ft-metric mt-3 text-[#EF4444]">{vehicle.avg_mileage} km/l</div>
-          <div className="mt-2 text-xs text-[#737373]">₹{vehicle.cost_per_km}/km · {vehicle.refuel_count} refuels</div>
-        </>
-      ) : (
-        <div className="mt-4 text-[#737373] text-sm">Log at least 2 refuels per vehicle to identify.</div>
-      )}
-    </>
-  );
-  if (vehicle) {
-    return (
-      <Link to={`/vehicles/${vehicle.id}`} className="ft-card p-6 border-[#EF4444]/40 hover:border-[#EF4444] block" data-testid="worst-vehicle-card">
-        {inner}
-      </Link>
-    );
-  }
-  return (
-    <div className="ft-card p-6 border-[#EF4444]/40 hover:border-[#EF4444]" data-testid="worst-vehicle-card">
-      {inner}
-    </div>
-  );
-}
-
-function BestCard({ vehicle }) {
-  const inner = (
-    <>
-      <div className="flex items-center justify-between">
-        <span className="ft-overline text-[#10B981]">BEST MILEAGE</span>
-        <TrendingDown size={16} className="text-[#10B981] rotate-180" />
-      </div>
-      {vehicle ? (
-        <>
-          <div className="font-display text-2xl font-bold tracking-tight mt-4">{vehicle.number}</div>
-          <div className="text-[#A3A3A3] text-sm">{vehicle.name}</div>
-          <div className="ft-metric mt-3 text-[#10B981]">{vehicle.avg_mileage} km/l</div>
-          <div className="mt-2 text-xs text-[#737373]">₹{vehicle.cost_per_km}/km · {vehicle.refuel_count} refuels</div>
-        </>
-      ) : (
-        <div className="mt-4 text-[#737373] text-sm">No data yet.</div>
-      )}
-    </>
-  );
-  if (vehicle) {
-    return (
-      <Link to={`/vehicles/${vehicle.id}`} className="ft-card p-6 block" data-testid="best-vehicle-card">
-        {inner}
-      </Link>
-    );
-  }
-  return (
-    <div className="ft-card p-6" data-testid="best-vehicle-card">
-      {inner}
-    </div>
-  );
-}
-
-function EmptyChart() {
-  return (
-    <div className="h-full flex items-center justify-center text-[#737373] text-sm">
-      No refuel data in the last 30 days.
-    </div>
-  );
-}
-
-function EmptyState({ loading }) {
-  return (
-    <div className="py-12 text-center">
-      {loading ? (
-        <p className="text-[#737373]">Loading…</p>
-      ) : (
-        <>
-          <p className="text-[#A3A3A3] mb-4">No refuels logged yet.</p>
-          <Link
-            to="/new"
-            className="inline-flex items-center gap-2 bg-[#FF5A1F] text-black px-5 py-3 font-bold hover:bg-[#E04F1A] transition-colors duration-200"
-          >
-            <Plus size={16} /> Log first refuel
-          </Link>
         </>
       )}
     </div>
   );
 }
 
-const INRfull = (n) => `₹${(n ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
-
-function WeeklyRecap({ recap }) {
-  const start = (recap.period_start || "").slice(0, 10);
-  const end = (recap.period_end || "").slice(0, 10);
+function PrimaryLogRow() {
+  const nav = useNavigate();
+  const { hasPerm } = useAuth();
+  const opts = [
+    { key: "add_fuel",       to: "/new",             icon: Fuel,   label: "Fuel",     color: "#FF5A1F" },
+    { key: "add_charging",   to: "/new/charging",    icon: Zap,    label: "Charge",   color: "#22D3EE" },
+    { key: "log_service",    to: "/log/service",     icon: Wrench, label: "Service",  color: "#FBBF24" },
+    { key: "upload_invoice", to: "/log/upload-bill", icon: ClipboardList, label: "Bill", color: "#F472B6" },
+  ].filter((o) => hasPerm(o.key));
   return (
-    <div className="ft-card p-6 sm:p-8 relative overflow-hidden" data-testid="weekly-recap-card">
-      <div className="absolute -top-16 -right-16 w-56 h-56 rounded-full bg-[#FF5A1F]/10 blur-3xl pointer-events-none" />
-      <div className="flex items-start gap-4 flex-wrap">
-        <div className="flex-1 min-w-[220px]">
-          <p className="ft-overline text-[#FF5A1F] flex items-center gap-2"><Sparkles size={14} /> WEEKLY RECAP</p>
-          <h3 className="font-display text-3xl font-black tracking-tighter mt-2">Last 7 days</h3>
-          <p className="text-[#737373] font-mono text-xs mt-1">{start} → {end}</p>
-        </div>
-        <div className="flex-1 grid grid-cols-2 sm:grid-cols-3 gap-4 min-w-[280px]">
-          <RecapMetric label="Total spent" value={INRfull(recap.total_amount)} />
-          <RecapMetric label="Total km" value={`${Math.round(recap.total_km || 0).toLocaleString()}`} suffix="km" />
-          <RecapMetric label="Refuels" value={recap.refuel_count} />
-        </div>
-      </div>
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-6">
-        {recap.best_vehicle && (
-          <Link to={`/vehicles/${recap.best_vehicle.id}`} className="border border-[#10B981]/40 bg-[#10B981]/5 p-4 hover:border-[#10B981] transition-colors" data-testid="recap-best">
-            <p className="ft-overline text-[#10B981] flex items-center gap-2"><Award size={12} /> BEST MILEAGE</p>
-            <p className="font-display text-xl font-bold mt-2">{recap.best_vehicle.number}</p>
-            <p className="text-[#A3A3A3] text-xs">{recap.best_vehicle.name}</p>
-            <p className="ft-metric mt-2 text-[#10B981] text-xl">{recap.best_vehicle.mileage} km/l</p>
-          </Link>
-        )}
-        {recap.worst_vehicle && recap.worst_vehicle.id !== recap.best_vehicle?.id && (
-          <Link to={`/vehicles/${recap.worst_vehicle.id}`} className="border border-[#EF4444]/40 bg-[#EF4444]/5 p-4 hover:border-[#EF4444] transition-colors" data-testid="recap-worst">
-            <p className="ft-overline text-[#EF4444] flex items-center gap-2"><AlertTriangle size={12} /> WORST MILEAGE</p>
-            <p className="font-display text-xl font-bold mt-2">{recap.worst_vehicle.number}</p>
-            <p className="text-[#A3A3A3] text-xs">{recap.worst_vehicle.name}</p>
-            <p className="ft-metric mt-2 text-[#EF4444] text-xl">{recap.worst_vehicle.mileage} km/l</p>
-          </Link>
-        )}
-        {recap.top_station && (
-          <div className="border border-[#262626] p-4" data-testid="recap-top-station">
-            <p className="ft-overline flex items-center gap-2"><MapPin size={12} className="text-[#FF5A1F]" /> TOP STATION</p>
-            <p className="font-display text-xl font-bold mt-2 truncate">{recap.top_station.station}</p>
-            <p className="text-[#A3A3A3] text-xs">Most spent this week</p>
-            <p className="ft-metric mt-2 text-[#FF5A1F] text-xl">{INRfull(recap.top_station.amount)}</p>
-          </div>
-        )}
-      </div>
+    <div className="rounded-xl border border-[var(--border-line)] bg-[var(--bg-surface)] p-5 flex flex-wrap items-center gap-3" data-testid="dashboard-primary-log">
+      <button onClick={() => nav("/add")} className="flex items-center gap-2 px-5 py-3 rounded-lg bg-[#FF5A1F] hover:bg-[#E64A0F] text-white text-sm font-bold" data-testid="dashboard-log-btn">
+        <Plus size={18} /> Log
+      </button>
+      <div className="text-sm text-[var(--text-muted)]">Quick add:</div>
+      {opts.map((o) => {
+        const Icon = o.icon;
+        return (
+          <button key={o.key} onClick={() => nav(o.to)} data-testid={`quick-${o.key}`}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[var(--border-line)] hover:bg-[var(--hover)] text-xs">
+            <Icon size={13} style={{ color: o.color }} /> {o.label}
+          </button>
+        );
+      })}
     </div>
   );
 }
 
-function RecapMetric({ label, value, suffix }) {
+function DriverPrimaryLog() {
+  const nav = useNavigate();
+  const { hasPerm } = useAuth();
+  const primary = [
+    { key: "add_fuel",       to: "/new",             icon: Fuel,   label: "Log Fuel",     color: "#FF5A1F" },
+    { key: "add_charging",   to: "/new/charging",    icon: Zap,    label: "Log Charging", color: "#22D3EE" },
+    { key: "log_service",    to: "/log/service",     icon: Wrench, label: "Log Service",  color: "#FBBF24" },
+    { key: "upload_invoice", to: "/log/upload-bill", icon: ClipboardList, label: "Upload Bill", color: "#F472B6" },
+  ].filter((o) => hasPerm(o.key));
   return (
-    <div>
-      <p className="ft-overline">{label}</p>
-      <p className="font-mono text-2xl font-medium mt-2 text-white">
-        {value} {suffix && <span className="text-[#737373] text-sm">{suffix}</span>}
-      </p>
-    </div>
-  );
-}
-
-function ServiceReminders({ reminders }) {
-  const flagged = reminders.filter((r) => r.status !== "ok");
-  return (
-    <div className="ft-card p-6 border-[#F59E0B]/40" data-testid="service-reminders-card">
-      <div className="flex items-center gap-2 mb-4">
-        <Wrench size={16} className="text-[#F59E0B]" />
-        <p className="ft-overline text-[#F59E0B]">SERVICE REMINDERS</p>
-      </div>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {flagged.map((r) => {
-          const overdue = r.status === "overdue";
+    <div className="rounded-2xl border border-[var(--border-line)] bg-[var(--bg-surface)] p-6" data-testid="dashboard-driver-primary">
+      <div className="ft-overline">READY WHEN YOU ARE</div>
+      <h2 className="font-display text-3xl font-black tracking-tighter mt-1">What did you do today?</h2>
+      <p className="mt-2 text-sm text-[var(--text-muted)]">Tap what you want to log. Only your assigned vehicles will appear.</p>
+      <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {primary.map((o) => {
+          const Icon = o.icon;
           return (
-            <Link
-              key={r.vehicle_id}
-              to={`/vehicles/${r.vehicle_id}`}
-              className={`border p-4 hover:bg-[#1A1A1A] transition-colors ${overdue ? "border-[#EF4444]/50 bg-[#EF4444]/5" : "border-[#F59E0B]/40 bg-[#F59E0B]/5"}`}
-              data-testid={`reminder-${r.vehicle_id}`}
-            >
-              <div className="flex items-center justify-between">
-                <p className={`ft-overline ${overdue ? "text-[#EF4444]" : "text-[#F59E0B]"}`}>
-                  {overdue ? "OVERDUE" : "DUE SOON"}
-                </p>
-                <AlertTriangle size={14} className={overdue ? "text-[#EF4444]" : "text-[#F59E0B]"} />
+            <button key={o.key} onClick={() => nav(o.to)} data-testid={`driver-primary-${o.key}`}
+              className="flex items-center gap-3 border border-[var(--border-line)] rounded-xl p-4 hover:bg-[var(--hover)] text-left">
+              <div className="w-11 h-11 rounded-lg flex items-center justify-center" style={{ background: o.color, color: "#000" }}>
+                <Icon size={22} strokeWidth={2.4} />
               </div>
-              <p className="font-display text-xl font-bold mt-2">{r.number}</p>
-              <p className="text-[#A3A3A3] text-sm">{r.name}</p>
-              <div className="mt-3 space-y-1 text-xs font-mono">
-                <p className="text-[#A3A3A3]">
-                  Since last service: <span className="text-white">{Math.round(r.km_since_service).toLocaleString()} km</span>
-                </p>
-                <p className="text-[#A3A3A3]">
-                  {overdue ? "Passed by" : "Due in"}: <span className={overdue ? "text-[#EF4444]" : "text-[#F59E0B]"}>
-                    {overdue ? `${Math.abs(Math.round(r.km_remaining)).toLocaleString()} km` : `${Math.round(r.km_remaining).toLocaleString()} km`}
-                  </span>
-                </p>
-              </div>
-            </Link>
+              <span className="font-semibold">{o.label}</span>
+            </button>
           );
         })}
       </div>
+    </div>
+  );
+}
+
+function Tile({ icon: Icon, label, value, hint, intent = "default", testid }) {
+  const border = intent === "danger" ? "border-red-500/40" : "border-[var(--border-line)]";
+  return (
+    <div className={`rounded-xl border ${border} bg-[var(--bg-surface)] p-4`} data-testid={testid}>
+      <div className="flex items-center justify-between">
+        <p className="ft-overline">{label}</p>
+        <Icon size={14} className="text-[var(--text-muted)]" />
+      </div>
+      <p className="font-display text-3xl font-black tracking-tight mt-1">{value}</p>
+      <p className="text-xs text-[var(--text-muted)] mt-1">{hint}</p>
+    </div>
+  );
+}
+
+function ExpenseCard({ label, icon: Icon, amount, tone, testid }) {
+  const c = tone === "orange" ? "#FF5A1F" : tone === "red" ? "#EF4444" : tone === "amber" ? "#FBBF24" : "#A3A3A3";
+  return (
+    <div className="rounded-xl border border-[var(--border-line)] bg-[var(--bg-surface)] p-4 flex items-center gap-3" data-testid={testid}>
+      <div className="w-10 h-10 rounded-lg flex items-center justify-center" style={{ background: `${c}22` }}>
+        <Icon size={18} style={{ color: c }} />
+      </div>
+      <div className="flex-1">
+        <p className="text-xs text-[var(--text-muted)]">{label}</p>
+        <p className="font-display text-xl font-black">₹{fmt(amount)}</p>
+      </div>
+    </div>
+  );
+}
+
+function EventIcon({ kind }) {
+  const map = {
+    fuel:   { c: "#FF5A1F", i: Fuel },
+    charge: { c: "#22D3EE", i: Zap },
+    service:{ c: "#FBBF24", i: Wrench },
+    repair: { c: "#EF4444", i: ShieldCheck },
+  };
+  const it = map[kind] || { c: "#A3A3A3", i: Car };
+  const Icon = it.i;
+  return (
+    <div className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0" style={{ background: `${it.c}22` }}>
+      <Icon size={14} style={{ color: it.c }} />
     </div>
   );
 }

@@ -330,6 +330,16 @@ async def get_current_user(
     # Convenience booleans for the frontend
     user["is_admin"] = user.get("role") in ACCOUNT_ADMIN_ROLES or user.get("role") == "super_admin"
     user["is_super_admin"] = user.get("role") == "super_admin"
+    # Expose the effective permissions list (Item 8) and profile prefs (Items 3/10)
+    try:
+        import upgrade as _up  # noqa
+        user["permissions"] = _up._effective_perms(user)
+    except Exception:
+        user["permissions"] = []
+    user.setdefault("preferred_city", None)
+    user.setdefault("appearance_theme", "dark")
+    user.setdefault("appearance_font", "Manrope")
+    user.setdefault("assigned_vehicle_ids", user.get("assigned_vehicle_ids") or [])
     return user
 
 
@@ -390,7 +400,7 @@ class SignupIn(BaseModel):
 class VehicleIn(BaseModel):
     number: str
     name: str
-    fuel_type: Literal["Petrol", "Diesel", "CNG", "EV", "CNG+Petrol"] = "Petrol"
+    fuel_type: Literal["Petrol", "Diesel", "CNG", "EV", "CNG+Petrol", "Electric", "Hybrid", "PHEV"] = "Petrol"
     powertrain: Literal["Petrol", "Diesel", "CNG", "Hybrid", "PHEV", "Electric"] = "Petrol"
     initial_odometer: float = 0
     service_interval_km: float = 10000
@@ -829,33 +839,121 @@ DEFAULT_FUEL_PRICES = {
 }
 
 
-def _scrape_price(url: str) -> Optional[float]:
+def _scrape_price(url: str, city: Optional[str] = None) -> Optional[float]:
+    """Scrape a per-litre fuel price for the given city from goodreturns.in.
+
+    Strategy:
+      1. Look for a `<td><a ...>{city}</a></td><td>&#x20b9;PRICE</td>` row —
+         this is how the state/city tables on these pages are structured, so
+         we can pull the right city even from a shared national page (CNG).
+      2. Prefer the `<title>` tag — the per-city goodreturns pages always
+         include the current price in the title (e.g. "Petrol Price in
+         Mumbai, Petrol Rate Today (24th Aug, 2026), Rs. 111.21/Ltr").
+      3. Fall back to the first plausible `₹X.YY` value on the page.
+
+    We validate the value is inside a sane band (30-250 INR/litre) so we
+    never store an unrelated number (₹10.12 cess, ₹941 LPG, etc.) as a
+    real fuel rate. If the requested URL redirects away from the city
+    slug (e.g. goodreturns dropping /petrol-price-in-bengaluru.html to
+    /petrol-price.html), we abandon so we don't return the national
+    ticker's number as this city's price.
+    """
+    def _plausible(v: float) -> bool:
+        return 30.0 <= v <= 250.0
+
     try:
         r = requests.get(url, headers={"User-Agent": "Mozilla/5.0 FuelTrack"}, timeout=15)
         r.raise_for_status()
+        # Detect a redirect away from the requested city slug (goodreturns
+        # falls back to the country-wide page when it doesn't recognise
+        # a city name — e.g. "Bengaluru" vs "Bangalore").
+        if city:
+            slug = city.lower().replace(" ", "-")
+            requested_looks_city_specific = f"-in-{slug}." in url.lower()
+            arrived_at_city = f"-in-{slug}." in r.url.lower()
+            if requested_looks_city_specific and not arrived_at_city:
+                # Only trust a table-row match here; ignore titles/tickers.
+                city_esc = re.escape(city.strip())
+                row_pat = re.compile(
+                    r'<td[^>]*>\s*<a[^>]*>\s*' + city_esc + r'\s*</a>\s*</td>\s*'
+                    r'<td[^>]*>\s*(?:&#x20b9;|₹|Rs\.?\s*)\s*([0-9]{2,3}(?:\.[0-9]{1,2})?)',
+                    re.IGNORECASE,
+                )
+                m = row_pat.search(r.text)
+                if m:
+                    v = float(m.group(1))
+                    if _plausible(v):
+                        return v
+                return None
         html = r.text
-        # Look for the first ₹XX.XX or Rs XX.XX pattern that appears near "per litre"
-        m = re.search(r"(?:₹|Rs\.?\s*)\s*([0-9]{2,3}\.[0-9]{1,2})", html)
-        if m:
-            return float(m.group(1))
+        if city:
+            # Table-row extraction — matches both `<a title="City">City</a>` and
+            # its href variants (e.g. `/petrol-price-in-delhi-s10.html`).
+            city_esc = re.escape(city.strip())
+            row_pat = re.compile(
+                r'<td[^>]*>\s*<a[^>]*>\s*' + city_esc + r'\s*</a>\s*</td>\s*'
+                r'<td[^>]*>\s*(?:&#x20b9;|₹|Rs\.?\s*)\s*([0-9]{2,3}(?:\.[0-9]{1,2})?)',
+                re.IGNORECASE,
+            )
+            m = row_pat.search(html)
+            if m:
+                v = float(m.group(1))
+                if _plausible(v):
+                    return v
+        # Title-based extraction — reliable when the URL itself is city-specific
+        tm = re.search(r'<title[^>]*>([^<]+)</title>', html, re.IGNORECASE)
+        if tm:
+            title = tm.group(1)
+            tval = re.search(r'(?:Rs\.?\s*|₹)\s*([0-9]{2,3}(?:\.[0-9]{1,2})?)', title)
+            if tval:
+                v = float(tval.group(1))
+                if _plausible(v):
+                    return v
+        # Generic fallback — first plausible ₹XX.YY on the page
+        for m in re.finditer(r'(?:&#x20b9;|₹|Rs\.?\s*)\s*([0-9]{2,3}(?:\.[0-9]{1,2})?)', html):
+            v = float(m.group(1))
+            if _plausible(v):
+                return v
     except Exception as e:
         logger.warning("scrape %s failed: %s", url, e)
     return None
 
 
+# City-name aliases for goodreturns.in slugs (they still use the pre-rename
+# names for some cities). Keys are our canonical city names, values are the
+# extra slugs we should try on redirect.
+_GOODRETURNS_ALIASES = {
+    "Bengaluru": ["bangalore"],
+    "Gurugram":  ["gurgaon"],
+    "Kochi":     ["cochin"],
+    "Mumbai":    ["new-mumbai"],
+    "Delhi":     ["new-delhi"],
+}
+
+
 def _sync_fuel_prices_sync(city: str = "Ahmedabad") -> dict:
     """Blocking scrape helper — call inside run_in_executor from async code."""
     city_slug = city.lower().replace(" ", "-")
+    aliases = [city_slug] + _GOODRETURNS_ALIASES.get(city, [])
+
+    def _urls_for(prefix: str, extra: Optional[str] = None) -> List[str]:
+        urls = [f"https://www.goodreturns.in/{prefix}-in-{s}.html" for s in aliases]
+        if extra:
+            urls.append(extra)
+        return urls
+
     sources = {
-        "Petrol": f"https://www.goodreturns.in/petrol-price-in-{city_slug}.html",
-        "Diesel": f"https://www.goodreturns.in/diesel-price-in-{city_slug}.html",
-        "CNG": "https://www.goodreturns.in/cng-price.html",
+        "Petrol": _urls_for("petrol-price"),
+        "Diesel": _urls_for("diesel-price"),
+        "CNG":    _urls_for("cng-price", extra="https://www.goodreturns.in/cng-price.html"),
     }
     out = {}
-    for fuel, url in sources.items():
-        p = _scrape_price(url)
-        if p is not None:
-            out[fuel] = p
+    for fuel, urls in sources.items():
+        for url in urls:
+            p = _scrape_price(url, city=city)
+            if p is not None:
+                out[fuel] = p
+                break
     return out
 
 
@@ -870,14 +968,15 @@ async def sync_fuel_prices(city: str = "Ahmedabad") -> dict:
             upsert=False,
         )
         return {"ok": False, "prices": {}, "last_sync_at": now, "last_sync_status": "no data"}
-    doc = await db.settings.find_one({"key": "fuel_prices"})
-    current = (doc or {}).get("value") or DEFAULT_FUEL_PRICES.copy()
-    merged = {**current, **scraped}
+    # IMPORTANT: do NOT merge the previous global doc into the response — that
+    # caused cross-city carry-over values (e.g. Mumbai CNG bleeding into Delhi)
+    # to be persisted as "estimated: false". Only the keys we actually scraped
+    # for THIS city are considered fresh.
     await db.settings.update_one(
         {"key": "fuel_prices"},
         {"$set": {
             "key": "fuel_prices",
-            "value": merged,
+            "value": scraped,
             "city": city,
             "last_sync_at": now,
             "last_sync_status": f"synced {len(scraped)} of 3",
@@ -887,7 +986,7 @@ async def sync_fuel_prices(city: str = "Ahmedabad") -> dict:
     )
     return {
         "ok": True,
-        "prices": merged,
+        "prices": scraped,
         "synced": list(scraped.keys()),
         "last_sync_at": now,
         "last_sync_status": f"synced {len(scraped)} of 3",
@@ -940,6 +1039,42 @@ async def sync_fuel_prices_now(admin: dict = Depends(require_admin)):
     return await sync_fuel_prices(city)
 
 
+@api.post("/super/rates/fuel/sync-cities")
+async def sync_top_cities_fuel(sa: dict = Depends(require_super_admin), cities: Optional[List[str]] = Body(default=None)):
+    """Refresh the global city_fuel_prices collection for the given (or default) list of cities."""
+    default_cities = [
+        "Ahmedabad", "Bengaluru", "Chennai", "Delhi", "Gurugram", "Hyderabad",
+        "Kolkata", "Mumbai", "Noida", "Pune", "Jaipur", "Surat", "Lucknow",
+    ]
+    targets = cities or default_cities
+    summary: List[dict] = []
+    for c in targets:
+        try:
+            r = await sync_fuel_prices(c)
+            rates = r.get("prices") or {}
+            filtered = {k: v for k, v in rates.items() if k in ("Petrol", "Diesel", "CNG")}
+            if filtered:
+                await db.city_fuel_prices.update_one(
+                    {"account_id": None, "city": c},
+                    {"$set": {
+                        "account_id": None,
+                        "city": c,
+                        "rates": filtered,
+                        "source": "goodreturns.in",
+                        "effective_date": r.get("last_sync_at"),
+                        "updated_at": r.get("last_sync_at"),
+                        "estimated": False,
+                    }},
+                    upsert=True,
+                )
+                summary.append({"city": c, "ok": True, "rates": filtered})
+            else:
+                summary.append({"city": c, "ok": False, "reason": "no data"})
+        except Exception as e:
+            summary.append({"city": c, "ok": False, "reason": str(e)})
+    return {"synced": len([x for x in summary if x.get("ok")]), "total": len(summary), "results": summary}
+
+
 # ---------- Refuels ----------
 async def _enrich_refuel(r: dict) -> dict:
     """Attach km_since_last, mileage, cost_per_km using prior refuel of same vehicle."""
@@ -977,6 +1112,23 @@ async def create_refuel(data: RefuelIn, user: dict = Depends(get_current_user)):
     veh = await db.vehicles.find_one({"id": data.vehicle_id, "account_id": aid})
     if not veh:
         raise HTTPException(400, "Vehicle not found")
+    # Item 6: block pure-EV vehicles from Refuel entry
+    pt = (veh.get("powertrain") or veh.get("fuel_type") or "").lower()
+    if pt in ("electric", "ev"):
+        raise HTTPException(400, "EV vehicles cannot log a refuel — use Add Charging instead")
+    # Item 8: driver assigned-vehicle enforcement
+    if not user.get("is_admin"):
+        assigned = user.get("assigned_vehicle_ids") or []
+        if assigned and data.vehicle_id not in assigned:
+            raise HTTPException(403, "You are not assigned to this vehicle")
+        try:
+            import upgrade as _up  # noqa
+            if not _up.has_perm(user, "add_fuel"):
+                raise HTTPException(403, "You are not permitted to log a refuel")
+        except HTTPException:
+            raise
+        except Exception:
+            pass
     when_iso = data.refuelled_at or iso(now_utc())
     doc = data.model_dump()
     doc["refuelled_at"] = when_iso
@@ -1338,8 +1490,25 @@ async def _enrich_charging(c: dict) -> dict:
 @api.post("/charging", response_model=ChargingSessionOut)
 async def create_charging_session(data: ChargingSessionIn, user: dict = Depends(get_current_user)):
     aid = user["account_id"]
-    if not await db.vehicles.find_one({"id": data.vehicle_id, "account_id": aid}):
+    veh = await db.vehicles.find_one({"id": data.vehicle_id, "account_id": aid})
+    if not veh:
         raise HTTPException(400, "Vehicle not found")
+    # Item 6: only EV / PHEV / Hybrid vehicles can log charging
+    pt = (veh.get("powertrain") or veh.get("fuel_type") or "").lower()
+    if pt not in ("electric", "phev", "hybrid"):
+        raise HTTPException(400, "Only EV / PHEV / Hybrid vehicles can log charging sessions")
+    if not user.get("is_admin"):
+        assigned = user.get("assigned_vehicle_ids") or []
+        if assigned and data.vehicle_id not in assigned:
+            raise HTTPException(403, "You are not assigned to this vehicle")
+        try:
+            import upgrade as _up  # noqa
+            if not _up.has_perm(user, "add_charging"):
+                raise HTTPException(403, "You are not permitted to log a charging session")
+        except HTTPException:
+            raise
+        except Exception:
+            pass
     when_iso = data.session_at or iso(now_utc())
     doc = data.model_dump()
     doc["session_at"] = when_iso
@@ -2270,8 +2439,9 @@ async def _enforce_member_limit(user: dict):
 
 @api.get("/entitlements")
 async def get_entitlements(user: dict = Depends(get_current_user)):
+    all_plans = await db.plans.find({"active": True}, {"_id": 0}).sort("price_monthly", 1).to_list(50)
     if is_super_admin(user):
-        return {"plan": {"id": "super_admin"}, "subscription": {"status": "active"}, "usage": {}}
+        return {"plan": {"id": "super_admin"}, "subscription": {"status": "active"}, "usage": {}, "all_plans": all_plans}
     aid = user["account_id"]
     plan = await _get_plan_for_account(aid)
     sub = await _get_subscription(aid)
@@ -2281,7 +2451,48 @@ async def get_entitlements(user: dict = Depends(get_current_user)):
         "pending_invites": await db.invitations.count_documents({"account_id": aid, "accepted": {"$ne": True}}),
         "refuels_total": await db.refuels.count_documents({"account_id": aid}),
     }
-    return {"plan": plan, "subscription": sub, "usage": usage}
+    # Compute derived fields used by the frontend Manage Subscription page.
+    days_remaining = None
+    if sub.get("current_period_end"):
+        try:
+            end = datetime.fromisoformat(str(sub["current_period_end"]).replace("Z", "+00:00"))
+            delta = end - now_utc()
+            days_remaining = max(0, delta.days)
+        except Exception:
+            days_remaining = None
+    return {
+        "plan": plan,
+        "subscription": {**sub, "days_remaining": days_remaining},
+        "usage": usage,
+        "all_plans": all_plans,
+    }
+
+
+class SubUpgradeIn(BaseModel):
+    plan_id: str
+    billing_cycle: Optional[Literal["monthly", "annual"]] = "monthly"
+
+
+@api.post("/subscription/request-upgrade")
+async def request_upgrade(data: SubUpgradeIn, admin: dict = Depends(require_admin)):
+    plan = await db.plans.find_one({"id": data.plan_id}, {"_id": 0})
+    if not plan:
+        raise HTTPException(404, "Plan not found")
+    aid = admin["account_id"]
+    doc = {
+        "id": str(uuid.uuid4()),
+        "account_id": aid,
+        "requested_by": admin["id"],
+        "plan_id": data.plan_id,
+        "plan_name": plan.get("name"),
+        "billing_cycle": data.billing_cycle,
+        "status": "pending",
+        "created_at": iso(now_utc()),
+    }
+    await db.subscription_requests.insert_one(doc)
+    await _audit(admin, "subscription.upgrade_requested", "subscription_requests", doc["id"],
+                 {"plan_id": data.plan_id, "billing_cycle": data.billing_cycle})
+    return {"ok": True, "request_id": doc["id"], "status": "pending"}
 
 
 # ---------- Audit + Super Admin console ----------
@@ -2988,13 +3199,38 @@ class ServiceLogIn(BaseModel):
     odometer: float
     title: Optional[str] = None
     date: Optional[str] = None  # ISO or YYYY-MM-DD; server defaults to now
+    # Item 7: structured fields
+    workshop: Optional[str] = None
+    components: Optional[List[str]] = None
+    labour_amount: Optional[float] = None
+    parts_amount: Optional[float] = None
+    total_amount: Optional[float] = None
+    warranty_months: Optional[int] = None
+    next_service_due_km: Optional[float] = None
+    next_service_due_date: Optional[str] = None
+    notes: Optional[str] = None
 
 
 @api.post("/service-logs")
 async def create_service_log(data: ServiceLogIn, user: dict = Depends(get_current_user)):
     aid = user["account_id"]
-    if not await db.vehicles.find_one({"id": data.vehicle_id, "account_id": aid}):
+    veh = await db.vehicles.find_one({"id": data.vehicle_id, "account_id": aid})
+    if not veh:
         raise HTTPException(400, "Vehicle not found")
+    # Enforce assigned vehicles for non-admin
+    if not user.get("is_admin"):
+        assigned = user.get("assigned_vehicle_ids") or []
+        if assigned and data.vehicle_id not in assigned:
+            raise HTTPException(403, "You are not assigned to this vehicle")
+        try:
+            import upgrade as _up  # noqa
+            needed = "log_repair" if data.kind == "repair" else "log_service"
+            if not _up.has_perm(user, needed):
+                raise HTTPException(403, f"You are not permitted to {needed.replace('_', ' ')}")
+        except HTTPException:
+            raise
+        except Exception:
+            pass
     if data.kind == "repair" and not (data.title and data.title.strip()):
         raise HTTPException(400, "Repair title is required")
     doc = data.model_dump()
@@ -3002,7 +3238,7 @@ async def create_service_log(data: ServiceLogIn, user: dict = Depends(get_curren
     doc["account_id"] = aid
     doc["user_id"] = user["id"]
     doc["date"] = data.date or iso(now_utc())
-    if data.kind == "routine":
+    if data.kind == "routine" and not doc.get("title"):
         doc["title"] = "Routine service"
     doc["created_at"] = iso(now_utc())
     await db.service_logs.insert_one(doc)
@@ -3880,6 +4116,11 @@ async def ai_history(vehicle_id: Optional[str] = None, limit: int = 20, user: di
     return list(reversed(docs))
 
 
+async def _ask_rayfuel_callable(question: str, vehicle_id: Optional[str], user: dict):
+    """Function-form wrapper around POST /ai/ask so upgrade.py voice endpoint can reuse it."""
+    return await ai_ask(AskIn(question=question, vehicle_id=vehicle_id), user)
+
+
 @api.get("/ai/insights/{vehicle_id}")
 async def ai_vehicle_insights(vehicle_id: str, user: dict = Depends(get_current_user)):
     """Structured JSON insights per vehicle: anomalies, repeated repairs, wear
@@ -4098,15 +4339,45 @@ async def on_start():
     except Exception as e:
         logger.warning("Storage init failed at startup: %s", e)
     # kick off daily fuel-price sync loop (best-effort)
+    TOP_FUEL_SYNC_CITIES = [
+        "Ahmedabad", "Bengaluru", "Chennai", "Delhi", "Gurugram", "Hyderabad",
+        "Kolkata", "Mumbai", "Noida", "Pune", "Jaipur", "Surat", "Lucknow",
+    ]
+
     async def _daily_sync_loop():
         # First sync 60s after boot so app is ready; then every 24h
         await asyncio.sleep(60)
         while True:
             try:
+                # Legacy single-city sync (kept for /settings/fuel-prices consumers)
                 doc = await db.settings.find_one({"key": "fuel_prices"})
                 city = (doc or {}).get("city", "Ahmedabad")
                 res = await sync_fuel_prices(city)
                 logger.info("Daily fuel sync: %s", res.get("last_sync_status"))
+                # City-aware sync — populate the global city_fuel_prices collection
+                # so /rates/fuel returns accurate per-city rates without falling
+                # back to a mis-labelled default.
+                for city_name in TOP_FUEL_SYNC_CITIES:
+                    try:
+                        r = await sync_fuel_prices(city_name)
+                        rates = r.get("prices") or {}
+                        if rates:
+                            await db.city_fuel_prices.update_one(
+                                {"account_id": None, "city": city_name},
+                                {"$set": {
+                                    "account_id": None,
+                                    "city": city_name,
+                                    "rates": {k: v for k, v in rates.items() if k in ("Petrol", "Diesel", "CNG")},
+                                    "source": "goodreturns.in",
+                                    "effective_date": r.get("last_sync_at"),
+                                    "updated_at": r.get("last_sync_at"),
+                                    "estimated": False,
+                                }},
+                                upsert=True,
+                            )
+                    except Exception as ce:
+                        logger.warning("City sync for %s failed: %s", city_name, ce)
+                    await asyncio.sleep(1.5)  # gentle rate limit
             except Exception as e:
                 logger.warning("Daily fuel sync failed: %s", e)
             await asyncio.sleep(24 * 3600)
@@ -4173,6 +4444,20 @@ async def on_start():
 @app.on_event("shutdown")
 async def on_stop():
     client.close()
+
+
+# ---------- RayFuel v2 upgrade endpoints ----------
+import upgrade as _upgrade  # noqa: E402
+_upgrade.build_router(
+    api=api,
+    db=db,
+    scope=scope,
+    get_current_user=get_current_user,
+    require_admin=require_admin,
+    require_super_admin=require_super_admin,
+    EMERGENT_KEY=EMERGENT_KEY,
+    ask_rayfuel_fn=_ask_rayfuel_callable,
+)
 
 
 # ---------- Mobile APK download ----------
@@ -4258,6 +4543,223 @@ async def aab_download():
         filename="RayFuel-release.aab",
         headers={"Content-Disposition": 'attachment; filename="RayFuel-release.aab"'},
     )
+
+
+# ---------- Stripe Payments (v3.1 Items 3–6) ----------
+# Uses emergentintegrations Flow B with the pre-injected STRIPE_API_KEY.
+try:
+    from emergentintegrations.payments.stripe.checkout import (
+        StripeCheckout, CheckoutSessionRequest,
+    )
+    _stripe_available = True
+except Exception:
+    _stripe_available = False
+
+
+class CheckoutIn(BaseModel):
+    plan_id: str
+    billing_cycle: Literal["monthly", "annual"] = "monthly"
+    origin_url: str
+
+
+def _plan_price_inr(plan: dict, cycle: str) -> float:
+    if cycle == "annual":
+        return float(plan.get("price_annual") or 0)
+    return float(plan.get("price_monthly") or 0)
+
+
+def _price_breakdown(plan: dict, cycle: str) -> dict:
+    price = _plan_price_inr(plan, cycle)
+    tax_pct = float(plan.get("tax_pct") or 0.0)
+    monthly = float(plan.get("price_monthly") or 0)
+    annual  = float(plan.get("price_annual") or 0)
+    discount = 0.0
+    if cycle == "annual" and monthly > 0 and annual > 0:
+        discount = max(0.0, monthly * 12 - annual)
+    tax = round(price * tax_pct / 100.0, 2)
+    total = round(price + tax, 2)
+    return {
+        "plan_id": plan.get("id"),
+        "plan_name": plan.get("name") or plan.get("id"),
+        "billing_cycle": cycle,
+        "base_price": round(price, 2),
+        "discount": round(discount, 2),
+        "tax_pct": tax_pct,
+        "tax": tax,
+        "total": total,
+        "currency": plan.get("currency") or "INR",
+    }
+
+
+@api.get("/subscription/order-preview")
+async def order_preview(plan_id: str, billing_cycle: str = "monthly", user: dict = Depends(get_current_user)):
+    if billing_cycle not in ("monthly", "annual"):
+        raise HTTPException(400, "billing_cycle must be monthly or annual")
+    plan = await db.plans.find_one({"id": plan_id, "active": True}, {"_id": 0})
+    if not plan:
+        raise HTTPException(404, "Plan not found")
+    aid = user.get("account_id")
+    current = await _get_plan_for_account(aid) if aid else None
+    breakdown = _price_breakdown(plan, billing_cycle)
+    breakdown["current_plan"] = {"id": (current or {}).get("id"), "name": (current or {}).get("name")}
+    if breakdown["base_price"] <= 0:
+        breakdown["free_downgrade"] = True
+    return breakdown
+
+
+@api.post("/payments/checkout")
+async def create_payment_checkout(data: CheckoutIn, admin: dict = Depends(require_admin)):
+    if not _stripe_available:
+        raise HTTPException(503, "Payments module unavailable")
+    plan = await db.plans.find_one({"id": data.plan_id, "active": True}, {"_id": 0})
+    if not plan:
+        raise HTTPException(404, "Plan not found")
+    breakdown = _price_breakdown(plan, data.billing_cycle)
+    if breakdown["total"] <= 0:
+        await _activate_subscription(admin["account_id"], plan, data.billing_cycle,
+                                     paid_via="direct", session_id=None, amount=0)
+        return {"checkout_url": None, "activated": True}
+
+    origin = data.origin_url.rstrip("/")
+    checkout = StripeCheckout(
+        api_key=os.environ["STRIPE_API_KEY"],
+        webhook_url=f"{origin}/api/webhook/stripe",
+    )
+    req = CheckoutSessionRequest(
+        amount=float(breakdown["total"]),
+        currency=breakdown["currency"].lower(),
+        success_url=f"{origin}/payment/success?session_id={{CHECKOUT_SESSION_ID}}",
+        cancel_url=f"{origin}/payment/cancel",
+        metadata={
+            "account_id": str(admin["account_id"]),
+            "user_id": str(admin["id"]),
+            "plan_id": plan["id"],
+            "billing_cycle": data.billing_cycle,
+        },
+    )
+    session = await checkout.create_checkout_session(req)
+    await db.payment_transactions.insert_one({
+        "id": str(uuid.uuid4()),
+        "session_id": session.session_id,
+        "account_id": admin["account_id"],
+        "user_id": admin["id"],
+        "plan_id": plan["id"],
+        "plan_name": plan.get("name"),
+        "billing_cycle": data.billing_cycle,
+        "base_price": breakdown["base_price"],
+        "discount": breakdown["discount"],
+        "tax": breakdown["tax"],
+        "amount": breakdown["total"],
+        "currency": breakdown["currency"],
+        "status": "initiated",
+        "payment_status": "pending",
+        "created_at": iso(now_utc()),
+        "updated_at": iso(now_utc()),
+    })
+    return {"checkout_url": session.url, "session_id": session.session_id}
+
+
+async def _activate_subscription(account_id: str, plan: dict, cycle: str, *,
+                                 paid_via: str, session_id: Optional[str], amount: float):
+    """Activate a subscription for an account and mirror entitlements."""
+    start = now_utc()
+    days = 30 if cycle == "monthly" else 365
+    end = start + timedelta(days=days)
+    sub_doc = {
+        "account_id": account_id,
+        "plan_id": plan["id"],
+        "billing_cycle": cycle,
+        "status": "active",
+        "current_period_start": iso(start),
+        "current_period_end": iso(end),
+        "amount": amount,
+        "paid_via": paid_via,
+        "payment_session_id": session_id,
+        "updated_at": iso(start),
+    }
+    await db.subscriptions.update_one(
+        {"account_id": account_id},
+        {"$set": sub_doc,
+         "$setOnInsert": {"id": str(uuid.uuid4()), "created_at": iso(start), "first_activated_at": iso(start)}},
+        upsert=True,
+    )
+    await db.plan_change_history.insert_one({
+        "id": str(uuid.uuid4()),
+        "account_id": account_id,
+        "plan_id": plan["id"],
+        "billing_cycle": cycle,
+        "amount": amount,
+        "at": iso(start),
+        "via": paid_via,
+    })
+
+
+@api.get("/payments/status/{session_id}")
+async def payments_status(session_id: str):
+    """Poll payment status — activates the subscription when Stripe confirms."""
+    if not _stripe_available:
+        raise HTTPException(503, "Payments unavailable")
+    record = await db.payment_transactions.find_one({"session_id": session_id}, {"_id": 0})
+    if not record:
+        raise HTTPException(404, "Order not found")
+    if record.get("payment_status") != "paid":
+        try:
+            checkout = StripeCheckout(api_key=os.environ["STRIPE_API_KEY"], webhook_url="")
+            status = await checkout.get_checkout_status(session_id)
+            if status.payment_status == "paid" or status.status == "complete":
+                await db.payment_transactions.update_one(
+                    {"session_id": session_id, "payment_status": {"$ne": "paid"}},
+                    {"$set": {"status": "completed", "payment_status": "paid", "updated_at": iso(now_utc())}},
+                )
+                plan = await db.plans.find_one({"id": record["plan_id"]}, {"_id": 0})
+                if plan:
+                    await _activate_subscription(
+                        record["account_id"], plan, record["billing_cycle"],
+                        paid_via="stripe", session_id=session_id, amount=record["amount"],
+                    )
+                record = await db.payment_transactions.find_one({"session_id": session_id}, {"_id": 0})
+        except Exception as e:
+            logger.warning("Stripe status poll failed for %s: %s", session_id, e)
+    return {
+        "session_id": record["session_id"],
+        "status": record["status"],
+        "payment_status": record["payment_status"],
+        "plan_id": record.get("plan_id"),
+        "billing_cycle": record.get("billing_cycle"),
+        "amount": record.get("amount"),
+    }
+
+
+@api.post("/webhook/stripe")
+async def stripe_webhook(request: Request):
+    if not _stripe_available:
+        raise HTTPException(503, "Payments unavailable")
+    body = await request.body()
+    sig = request.headers.get("Stripe-Signature", "")
+    checkout = StripeCheckout(api_key=os.environ["STRIPE_API_KEY"], webhook_url="")
+    try:
+        result = await checkout.handle_webhook(body, sig)
+    except Exception as e:
+        logger.warning("Stripe webhook verify failed: %s", e)
+        raise HTTPException(400, "Invalid webhook")
+    sid = getattr(result, "session_id", None) or ""
+    if not sid:
+        return {"status": "ignored"}
+    record = await db.payment_transactions.find_one({"session_id": sid})
+    if not record:
+        return {"status": "ignored"}
+    if result.payment_status == "paid" and record.get("payment_status") != "paid":
+        await db.payment_transactions.update_one(
+            {"session_id": sid},
+            {"$set": {"status": "completed", "payment_status": "paid", "updated_at": iso(now_utc())}},
+        )
+        plan = await db.plans.find_one({"id": record["plan_id"]}, {"_id": 0})
+        if plan:
+            await _activate_subscription(
+                record["account_id"], plan, record["billing_cycle"],
+                paid_via="stripe", session_id=sid, amount=record["amount"],
+            )
+    return {"status": "ok"}
 
 
 app.include_router(api)

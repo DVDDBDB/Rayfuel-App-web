@@ -51,12 +51,61 @@ html, body, #root {
   min-height: 100vh;
 }
 
+/* CSS variable aliases the new v2 components consume */
+:root {
+  --bg-surface: var(--ft-surface);
+  --bg-elevated: var(--ft-surface-2);
+  --border-line: var(--ft-border);
+  --text-primary: var(--ft-text);
+  --text-muted: var(--ft-text-3);
+  --hover: rgba(255, 90, 31, 0.06);
+  --app-font: 'Manrope';
+}
+
+/* Light mode via user preference (Item 10) */
+:root[data-appearance="light"] {
+  --ft-bg: #FAFAF7;
+  --ft-surface: #FFFFFF;
+  --ft-surface-2: #F1F1EE;
+  --ft-border: #E4E4E1;
+  --ft-text: #0F0F0F;
+  --ft-text-2: #3F3F3F;
+  --ft-text-3: #737373;
+  --hover: rgba(255, 90, 31, 0.10);
+}
+
+/* System = follow prefers-color-scheme when data-appearance=system */
+@media (prefers-color-scheme: light) {
+  :root[data-appearance="system"] {
+    --ft-bg: #FAFAF7;
+    --ft-surface: #FFFFFF;
+    --ft-surface-2: #F1F1EE;
+    --ft-border: #E4E4E1;
+    --ft-text: #0F0F0F;
+    --ft-text-2: #3F3F3F;
+    --ft-text-3: #737373;
+    --hover: rgba(255, 90, 31, 0.10);
+  }
+}
+
 body {
   margin: 0;
-  font-family: 'Manrope', ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--app-font), 'Manrope', ui-sans-serif, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
+
+/* Generic input helper used by new log forms */
+.input {
+  width: 100%;
+  background: var(--input-bg, var(--bg-elevated));
+  border: 1px solid var(--input-border, var(--border-line));
+  color: var(--input-fg, var(--text-primary));
+  padding: 0.6rem 0.75rem;
+  border-radius: 0.5rem;
+  font-size: 0.9rem;
+}
+.input:focus { outline: none; border-color: #FF5A1F; }
 
 .font-display {
   font-family: 'Cabinet Grotesk', 'Manrope', sans-serif;

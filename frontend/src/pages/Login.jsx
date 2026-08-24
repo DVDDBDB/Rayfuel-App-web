@@ -66,7 +66,7 @@ export default function Login() {
             <div className="w-10 h-10 bg-[#FF5A1F] flex items-center justify-center">
               <Fuel size={22} strokeWidth={2.5} className="text-black" />
             </div>
-            <span className="font-display text-2xl font-black tracking-tighter">FUELTRACK</span>
+            <span className="font-display text-2xl font-black tracking-tighter">RAYFUEL</span>
           </div>
           <div className="max-w-lg">
             <p className="ft-overline mb-4 text-[#FF5A1F]">TELEMETRY-GRADE FUEL LOGGING</p>
@@ -74,7 +74,7 @@ export default function Login() {
               Every drop.<br />Every kilometre.<br />Measured.
             </h1>
             <p className="mt-6 text-[#A3A3A3] text-base leading-relaxed max-w-md">
-              Snap a receipt. Log the odometer. FuelTrack does the math — mileage, cost per km,
+              Snap a receipt. Log the odometer. RayFuel does the math — mileage, cost per km,
               worst-run vehicle, weekly spend — so your fleet stops burning cash silently.
             </p>
             <div className="mt-8 grid grid-cols-2 gap-4 max-w-md">

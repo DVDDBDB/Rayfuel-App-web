@@ -8,6 +8,8 @@ export default function NewCharging() {
   const nav = useNavigate();
   const [vehicles, setVehicles] = useState([]);
   const [saving, setSaving] = useState(false);
+  const [homeRate, setHomeRate] = useState(null);
+  const [publicOps, setPublicOps] = useState([]);
   const [form, setForm] = useState({
     vehicle_id: "",
     session_at: new Date().toISOString().slice(0, 16),
@@ -24,17 +26,20 @@ export default function NewCharging() {
   useEffect(() => {
     api.get("/vehicles")
       .then(({ data }) => {
-        const evish = data.filter(
-          (v) => ["Electric", "PHEV", "Hybrid", "EV"].includes(v.powertrain || v.fuel_type)
-        );
-        // If tenant has EVs, only show them; otherwise show all so they can start.
-        const list = evish.length ? evish : data;
+        // Item 6: Charging only for EV/PHEV/Hybrid — strict (no fallback to all)
+        const list = (data || []).filter((v) => {
+          const pt = (v.powertrain || v.fuel_type || "").toLowerCase();
+          return pt === "electric" || pt === "phev" || pt === "hybrid" || pt === "ev";
+        });
         setVehicles(list);
         if (list.length && !form.vehicle_id) {
           setForm((f) => ({ ...f, vehicle_id: list[0].id }));
         }
       })
       .catch((e) => toast.error(formatApiError(e)));
+    // Load city-aware rate hint
+    api.get("/rates/ev-home").then(({ data }) => setHomeRate(data)).catch(() => {});
+    api.get("/rates/ev-public").then(({ data }) => setPublicOps(data.operators || [])).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -93,11 +98,28 @@ export default function NewCharging() {
       </div>
 
       {vehicles.length === 0 ? (
-        <div className="border border-[color:var(--border-line,#262626)] p-6 text-sm text-[color:var(--text-secondary,#A3A3A3)]">
-          You don't have any vehicles yet. Add a vehicle first.
+        <div className="border border-[color:var(--border-line,#262626)] p-6 text-sm text-[color:var(--text-secondary,#A3A3A3)]" data-testid="new-charging-empty">
+          No EV / PHEV / Hybrid vehicles in your account. Add one from Garage → Add Vehicle, or use Add Refuel for petrol/diesel/CNG vehicles.
         </div>
       ) : (
         <form onSubmit={submit} className="space-y-4">
+          {/* Suggested rate hint (city / operator) */}
+          <div className="rounded-lg border border-[var(--border-line)] bg-[var(--bg-elevated)] p-3 text-xs text-[var(--text-muted)]" data-testid="new-charging-rate-hint">
+            {form.location_type === "home" && homeRate ? (
+              <span>
+                Suggested home rate for <span className="text-white">{homeRate.city}</span> (
+                <span className="text-white">{homeRate.discom || "DISCOM"}</span>): <span className="text-[#FF5A1F] font-semibold">₹{homeRate.kwh_rate}/kWh</span>
+                {" · "}<span className="text-[10px] uppercase">{homeRate.estimated ? "Estimate" : "Source"}: {homeRate.source || "—"}</span>
+              </span>
+            ) : form.location_type === "public" && publicOps.length ? (
+              <span>
+                Public rates today: {publicOps.slice(0, 3).map((o) => `${o.name} ~₹${o.dc_kwh}`).join(" · ")} — override with your actual charge slip.
+              </span>
+            ) : (
+              <span>Enter your actual charge total. RayFuel will compute ₹/kWh automatically.</span>
+            )}
+          </div>
+
           <div>
             <label className="ft-overline text-[10px] mb-1 block">VEHICLE</label>
             <select

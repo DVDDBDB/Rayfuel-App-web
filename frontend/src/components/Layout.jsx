@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import OfflineIndicator from "@/components/OfflineIndicator";
 import NotificationsBell from "@/components/NotificationsBell";
+import CitySelector from "@/components/CitySelector";
 
 const linkBase =
   "px-3 py-2 text-sm font-semibold tracking-tight transition-colors duration-200 flex items-center gap-2";
@@ -63,6 +64,7 @@ export default function Layout({ children }) {
           </nav>
           <div className="flex items-center gap-3">
             <OfflineIndicator />
+            {user && user !== false && <CitySelector value={user.preferred_city} onChange={() => {}} compact testid="header-city" />}
             {user && user !== false && <NotificationsBell />}
             <NavLink
               to="/add"

@@ -24,6 +24,28 @@ import Settings from "@/pages/Settings";
 import ForgotPassword from "@/pages/ForgotPassword";
 import Service from "@/pages/Service";
 import FleetDocuments from "@/pages/FleetDocuments";
+import LogService from "@/pages/LogService";
+import LogRepair from "@/pages/LogRepair";
+import UploadBill from "@/pages/UploadBill";
+import TutorialCenter from "@/pages/TutorialCenter";
+import SubscriptionCheckout from "@/pages/SubscriptionCheckout";
+import PaymentSuccess from "@/pages/PaymentSuccess";
+import PaymentCancel from "@/pages/PaymentCancel";
+
+function NotFoundPage() {
+  return (
+    <div className="max-w-xl mx-auto text-center py-16" data-testid="not-found-page">
+      <p className="ft-overline">404 · PAGE NOT FOUND</p>
+      <h1 className="font-display text-5xl font-black tracking-tighter mt-2">Wrong turn.</h1>
+      <p className="mt-3 text-sm text-[var(--text-muted)]">
+        The page you were looking for doesn't exist. Let's get you back on the road.
+      </p>
+      <a href="/" className="mt-6 inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#FF5A1F] hover:bg-[#E64A0F] text-white text-sm font-semibold" data-testid="not-found-home-btn">
+        Go home
+      </a>
+    </div>
+  );
+}
 import { Toaster } from "@/components/ui/sonner";
 
 function ProtectedShell({ children, adminOnly }) {
@@ -63,6 +85,15 @@ function App() {
               <Route path="/reports" element={<ProtectedShell><Reports /></ProtectedShell>} />
               <Route path="/service" element={<ProtectedShell><Service /></ProtectedShell>} />
               <Route path="/documents" element={<ProtectedShell><FleetDocuments /></ProtectedShell>} />
+              <Route path="/log/service"     element={<ProtectedShell><LogService /></ProtectedShell>} />
+              <Route path="/log/repair"      element={<ProtectedShell><LogRepair /></ProtectedShell>} />
+              <Route path="/log/upload-bill" element={<ProtectedShell><UploadBill /></ProtectedShell>} />
+              <Route path="/tutorial"        element={<ProtectedShell><TutorialCenter /></ProtectedShell>} />
+
+              {/* Subscription & payments (v3.1) */}
+              <Route path="/subscription/checkout" element={<ProtectedShell><SubscriptionCheckout /></ProtectedShell>} />
+              <Route path="/payment/success"       element={<ProtectedShell><PaymentSuccess /></ProtectedShell>} />
+              <Route path="/payment/cancel"        element={<ProtectedShell><PaymentCancel /></ProtectedShell>} />
 
               {/* Vehicle detail (accessible from Garage) */}
               <Route path="/vehicles/:id" element={<ProtectedShell><VehicleDetail /></ProtectedShell>} />
@@ -70,6 +101,9 @@ function App() {
               {/* Legacy aliases (redirect to new nav) */}
               <Route path="/vehicles" element={<Navigate to="/garage" replace />} />
               <Route path="/settings" element={<Navigate to="/profile" replace />} />
+
+              {/* Catch-all: unknown routes go home */}
+              <Route path="*" element={<ProtectedShell><NotFoundPage /></ProtectedShell>} />
             </Routes>
           </BrowserRouter>
           <Toaster
