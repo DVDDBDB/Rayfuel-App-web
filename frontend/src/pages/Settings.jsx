@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, formatApiError } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import {
@@ -571,8 +571,10 @@ function ResetsPanel() {
 }
 
 function FuelPricesPanel() {
+  const { user } = useAuth();
+  const preferredCity = user?.preferred_city || "Ahmedabad";
   const [prices, setPrices] = useState({});
-  const [city, setCity] = useState("Ahmedabad");
+  const [city, setCity] = useState(preferredCity);
   const [updatedAt, setUpdatedAt] = useState(null);
   const [lastSyncAt, setLastSyncAt] = useState(null);
   const [lastSyncStatus, setLastSyncStatus] = useState(null);
@@ -581,19 +583,34 @@ function FuelPricesPanel() {
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
-  const load = async () => {
+  // Load prices for a specific city — prefers the modern per-city endpoint
+  // (respects tenant overrides + sync-cities scrapes) and falls back to the
+  // legacy /settings/fuel-prices doc so the last-sync metadata is still
+  // available for the sync-now button.
+  const load = useCallback(async (target) => {
+    const cityForLoad = target || preferredCity;
     setLoading(true);
     try {
-      const { data } = await api.get("/settings/fuel-prices");
-      setPrices(data.prices || {});
-      setCity(data.city || "Ahmedabad");
-      setUpdatedAt(data.updated_at);
-      setLastSyncAt(data.last_sync_at);
-      setLastSyncStatus(data.last_sync_status);
-      setSyncSource(data.sync_source);
+      const [modern, legacy] = await Promise.all([
+        api.get(`/rates/fuel?city=${encodeURIComponent(cityForLoad)}`),
+        api.get("/settings/fuel-prices"),
+      ]);
+      const merged = { ...(modern.data.rates || {}) };
+      // /rates/fuel doesn't include EV; carry the legacy EV rate through.
+      if (legacy.data.prices?.EV != null && merged.EV == null) {
+        merged.EV = legacy.data.prices.EV;
+      }
+      setPrices(merged);
+      setCity(cityForLoad);
+      setUpdatedAt(modern.data.effective_date || legacy.data.updated_at);
+      setLastSyncAt(legacy.data.last_sync_at);
+      setLastSyncStatus(legacy.data.last_sync_status);
+      setSyncSource(modern.data.source || legacy.data.sync_source);
     } finally { setLoading(false); }
-  };
-  useEffect(() => { load(); }, []);
+  }, [preferredCity]);
+
+  // Refetch every time the header CitySelector changes user.preferred_city
+  useEffect(() => { load(preferredCity); }, [preferredCity, load]);
 
   const setPrice = (k, v) => setPrices((p) => ({ ...p, [k]: v }));
 
@@ -605,19 +622,31 @@ function FuelPricesPanel() {
         const n = Number(v);
         if (!isNaN(n)) payload[k] = n;
       }
+      // Persist per-city override so this admin edit stays scoped to the
+      // currently selected city (and stops overwriting Ahmedabad every time).
+      const overrideBody = { city };
+      for (const k of ["petrol", "diesel", "cng"]) {
+        const cap = k.charAt(0).toUpperCase() + k.slice(1);
+        if (payload[cap] != null) overrideBody[k] = payload[cap];
+      }
+      await api.put("/rates/fuel/override", overrideBody);
+      // Also update the legacy settings doc so NewRefuel auto-fill keeps working.
       await api.put("/settings/fuel-prices", { prices: payload, city });
-      toast.success("Fuel prices updated");
-      load();
+      toast.success(`Fuel prices updated for ${city}`);
+      load(city);
     } catch (e) { toast.error(formatApiError(e)); } finally { setSaving(false); }
   };
 
   const syncNow = async () => {
     setSyncing(true);
     try {
+      // First point the legacy settings doc at the currently selected city
+      // so the sync-now endpoint scrapes for the RIGHT city.
+      await api.put("/settings/fuel-prices", { prices: prices || {}, city });
       const { data } = await api.post("/settings/fuel-prices/sync");
       if (data.ok) toast.success(`Synced ${data.synced?.length || 0} fuel(s) from live feed`);
       else toast.error("Sync failed — feed unreachable");
-      load();
+      load(city);
     } catch (e) { toast.error(formatApiError(e)); } finally { setSyncing(false); }
   };
 
@@ -659,12 +688,18 @@ function FuelPricesPanel() {
       <div className="ft-card p-6 space-y-5" data-testid="fuel-prices-panel">
         <div>
           <label className="ft-overline block mb-2">City</label>
-          <input
-            value={city}
-            onChange={(e) => setCity(e.target.value)}
-            className="w-full max-w-xs bg-[#0A0A0A] border border-[#262626] px-4 py-3 font-mono text-white focus:outline-none focus:border-[#FF5A1F] transition-colors"
-            data-testid="fp-city"
-          />
+          <div className="flex items-center gap-3">
+            <div
+              className="inline-flex items-center gap-2 px-4 py-3 rounded-lg border border-[var(--border-line)] bg-[var(--bg-elevated)] font-mono text-[var(--text-primary)]"
+              data-testid="fp-city"
+              aria-label={`Fuel prices for ${city}`}
+            >
+              <Fuel size={14} className="text-[#FF5A1F]" /> {city}
+            </div>
+            <p className="text-xs text-[var(--text-muted)]">
+              Change this via the <span className="font-semibold text-[#FF5A1F]">city selector in the header</span> — prices below reload automatically.
+            </p>
+          </div>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {keys.map((k) => (
