@@ -4747,7 +4747,7 @@ async def apk_info():
     return {
         "available": True,
         "package": "com.rayfuel.app",
-        "version": "1.0",
+        "version": "1.0.1",
         **primary,
         "artifacts": {
             "release_apk": ({**release, "download_url": "/api/mobile/apk?channel=release"} if release else None),

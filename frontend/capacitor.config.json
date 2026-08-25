@@ -8,7 +8,10 @@
   },
   "android": {
     "allowMixedContent": false,
-    "captureInput": true
+    "captureInput": true,
+    "minSdkVersion": 23,
+    "compileSdkVersion": 36,
+    "targetSdkVersion": 36
   },
   "plugins": {
     "SplashScreen": {
