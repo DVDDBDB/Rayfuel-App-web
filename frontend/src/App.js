@@ -32,6 +32,7 @@ import SubscriptionCheckout from "@/pages/SubscriptionCheckout";
 import PaymentSuccess from "@/pages/PaymentSuccess";
 import PaymentCancel from "@/pages/PaymentCancel";
 import Timeline from "@/pages/Timeline";
+import Privacy from "@/pages/Privacy";
 
 function NotFoundPage() {
   return (
@@ -69,6 +70,7 @@ function App() {
               <Route path="/signup" element={<Signup />} />
               <Route path="/invite/:token" element={<InviteAccept />} />
               <Route path="/legal/:slug" element={<LegalPage />} />
+              <Route path="/privacy" element={<Privacy />} />
               <Route path="/admin" element={<SuperAdmin />} />
               <Route path="/forgot" element={<ForgotPassword />} />
 
